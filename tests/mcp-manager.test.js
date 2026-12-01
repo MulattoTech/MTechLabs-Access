@@ -229,7 +229,7 @@ test('Gemini Web connection card documents the exact OAuth and historical verifi
   assert.match(html,/<h3>ChatGPT web<\/h3>/);
   assert.match(html,/<h3>Claude\.ai<\/h3>/);
   assert.match(html,/<h3>Gemini Web<\/h3>/);
-  assert.equal((html.match(/class="mcp-client-card"/g)||[]).length,3);
+  assert.equal((html.match(/class="mcp-client-card"/g)||[]).length,4);
   assert.match(html,/https:\/\/mcp\.m-techlabs\.com\/mcp/);
   assert.match(html,/https:\/\/gemini\.google\.com\/customize\/connectors/);
   assert.match(html,/plugins_6aed1a85300481919559498b458ed278/);
@@ -242,6 +242,20 @@ test('Gemini Web connection card documents the exact OAuth and historical verifi
   assert.doesNotMatch(html,/oauth-redirect\.googleusercontent\.com\/r\/user_bound_custom-mcp-/);
   const css=await (await get(env,'/admin/mcp/assets/mcp.css')).text();
   assert.match(css,/\.mcp-client-grid/);
+});
+
+test('the owner can open Satelligence plugin setup without a manager connection',async t=>{
+  const env=await fixture(t,false),calls=mockNetwork(t);
+  const response=await get(env,'/admin/mcp');
+  assert.equal(response.status,200);
+  const html=await response.text();
+  const card=[...html.matchAll(/<article class="mcp-client-card"[^>]*>([\s\S]*?)<\/article>/g)]
+    .find(([,content])=>content.includes('<h3>Satelligence</h3>'))?.[1];
+  assert.ok(card,'Satelligence must appear in the owner MCP client setup');
+  assert.match(card,/href="https:\/\/satelligence\.m-techlabs\.com\/#plugins"[^>]*rel="noopener noreferrer"/);
+  assert.match(card,/Local MCP/);
+  assert.match(card,/MTerm-CLI plugin/);
+  assert.equal(calls.length,0);
 });
 
 test('management inventory is display-only and cannot create delegated local-tool grants',async t=>{
