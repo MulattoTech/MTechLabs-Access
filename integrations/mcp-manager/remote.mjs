@@ -1,9 +1,13 @@
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { readJsonBody } from './lib/http-body.mjs';
 import { ManagedStdioTransport } from './lib/managed-transport.mjs';
 import { MANAGER_VERSION } from './lib/status.mjs';
 import { managerInstance } from './lib/config.mjs';
+import { createCoordinator, coordinationError } from './lib/coordinator.mjs';
+import { checkToolPolicy } from './lib/policy.mjs';
 
 const MAX_HTTP_REQUESTS = 64;
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -76,6 +80,8 @@ export function createRemoteMcp(config, {
   let activeHttpRequests = 0;
   let activeUpstreamRequests = 0;
   let mayHaveDetachedJobs = false;
+  let androidCoordinator;
+  let androidCoordinatorStarting;
   let lastToolListCount = null;
   let lastSuccessfulRequestAt = null;
   let lastSuccessfulToolAt = null;
@@ -234,7 +240,7 @@ export function createRemoteMcp(config, {
         if ((request.params.name === 'mterm_android_observe' && !['observe', 'control'].includes(mode)) ||
             (request.params.name === 'mterm_android_act' && mode !== 'control'))
           throw new sdk.McpError(-32011, 'Android mode does not permit this operation.');
-        return androidSession.call(request.params.name, request.params.arguments ?? {});
+        return callAndroidAdmitted(request.params.name, request.params.arguments ?? {});
       },
       { toolName: request.params.name },
     ));
@@ -248,6 +254,34 @@ export function createRemoteMcp(config, {
       server.setRequestHandler(sdk.GetPromptRequestSchema, request => invoke(() => owned.client.getPrompt(request.params, options)));
     }
     return server;
+  }
+
+  async function callAndroidAdmitted(name, args) {
+    if (!androidSession || !['mterm_android_status', 'mterm_android_observe', 'mterm_android_act'].includes(name))
+      throw new sdk.McpError(-32020, 'Android integration is unavailable.');
+    if (!androidCoordinator) {
+      if (!androidCoordinatorStarting) androidCoordinatorStarting = createCoordinator({
+        stateDirectory: config.stateDirectory, sessionId: randomUUID(), client: 'android-bridge', policyPath: config.policyPath,
+      }).then(value => { androidCoordinator = value; return value; }).finally(() => { androidCoordinatorStarting = undefined; });
+      try { await androidCoordinatorStarting; } catch { throw new sdk.McpError(-32017, 'Shared admission coordination is unavailable. This request was not executed.'); }
+    }
+    const ticketId = randomUUID();
+    try {
+      const queued = androidCoordinator.enqueue({ ticketId, toolName: name, expiresAt: Date.now() + 30000 });
+      if (!queued.accepted) throw new sdk.McpError(queued.error.code, queued.error.message);
+      for (;;) {
+        const admission = androidCoordinator.tryAcquire(ticketId, policy => checkToolPolicy(policy, name, args));
+        if (admission.error) throw new sdk.McpError(admission.error.code, admission.error.message);
+        if (admission.granted) break;
+        await delay(40);
+      }
+      return await androidSession.call(name, args);
+    } catch (error) {
+      if (error instanceof sdk.McpError) throw error;
+      throw new sdk.McpError(-32017, 'Shared admission coordination is unavailable. This request was not executed.');
+    } finally {
+      try { androidCoordinator?.release(ticketId); } catch { /* capacity stays conservatively reserved on uncertainty */ }
+    }
   }
 
   async function handle(request, response) {
@@ -318,6 +352,8 @@ export function createRemoteMcp(config, {
     clearTimeout(idleTimer);
     if (starting) await starting.catch(() => {});
     await closeBackend(true);
+    androidCoordinator?.close();
+    androidCoordinator = undefined;
     state = 'stopped';
   }
 

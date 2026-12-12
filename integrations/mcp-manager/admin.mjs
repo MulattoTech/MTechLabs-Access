@@ -172,6 +172,14 @@ export async function createAdminServer(config, { configPath, remoteOptions, and
         } catch {
           return failure(response, 503, 'policy_write_failed', 'The policy could not be saved. Existing configuration was retained where possible.');
         }
+        if ((!policy.enabled || policy.readOnly) && androidSession) {
+          try {
+            const android = androidSession.status();
+            if (android?.mode === 'control') androidSession.change('off', android.revision);
+          } catch {
+            return failure(response, 503, 'android_mode_change_failed', 'Policy was saved, but Android could not leave control mode.');
+          }
+        }
         return respond(response, 200, {
           ok: true,
           policy,

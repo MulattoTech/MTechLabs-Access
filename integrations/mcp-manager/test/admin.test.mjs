@@ -75,6 +75,8 @@ test('optional Android session is authenticated, policy gated, revision checked,
   assert.equal(changed.body.android.mode, 'observe');
   await fs.writeFile(f.config.policyPath, JSON.stringify({ enabled: true, readOnly: false, maxInflight: 1 }));
   assert.equal((await request({ method: 'POST', url: '/v1/android', body: { mode: 'control', revision: changed.body.android.revision } })).status, 200);
+  assert.equal((await request({ method: 'POST', url: '/v1/policy', body: { enabled: true, readOnly: true, maxInflight: 1 } })).status, 200);
+  assert.equal((await request()).body.android.mode, 'off');
   await new Promise(resolve => server.close(resolve));
   await server.managedClosed;
   assert.equal(await fs.readFile(stoppedPath, 'utf8'), 'stopped');

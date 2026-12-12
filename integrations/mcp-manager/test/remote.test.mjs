@@ -130,10 +130,17 @@ test('Android tools join the authenticated SDK bridge and calls reach the owned 
   const listed = await client.listTools();
   assert.ok(tools.every(tool => listed.tools.some(item => item.name === tool.name)));
   await assert.rejects(client.callTool({ name: 'mterm_android_observe', arguments: {} }), error => error.code === -32011);
+  mode = 'observe';
+  assert.equal((await client.callTool({ name: 'mterm_android_observe', arguments: {} })).content[0].text, 'android-ok');
   mode = 'control';
-  const result = await client.callTool({ name: 'mterm_android_status', arguments: {} });
+  await fs.writeFile(f.config.policyPath, JSON.stringify({ enabled: true, readOnly: true, maxInflight: 1 }));
+  await assert.rejects(client.callTool({ name: 'mterm_android_act', arguments: {} }), error => error.code === -32011);
+  await fs.writeFile(f.config.policyPath, JSON.stringify({ enabled: false, readOnly: false, maxInflight: 1 }));
+  await assert.rejects(client.callTool({ name: 'mterm_android_status', arguments: {} }), error => error.code === -32010);
+  await fs.writeFile(f.config.policyPath, JSON.stringify({ enabled: true, readOnly: false, maxInflight: 1 }));
+  const result = await client.callTool({ name: 'mterm_android_act', arguments: {} });
   assert.equal(result.content[0].text, 'android-ok');
-  assert.deepEqual(calls, [['mterm_android_status', {}]]);
+  assert.deepEqual(calls, [['mterm_android_observe', {}], ['mterm_android_act', {}]]);
 });
 
 test('remote calls preserve read-only and pause policy; protocol discovery remains available', async t => {
