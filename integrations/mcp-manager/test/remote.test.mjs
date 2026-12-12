@@ -36,13 +36,19 @@ async function testFetch(input, init = {}) {
   });
 }
 
-async function remoteFixture(t, { noResources = false, slowInitialize = false, ...remoteOptions } = {}) {
+async function remoteFixture(t, { noResources = false, slowInitialize = false, androidModulePath, ...remoteOptions } = {}) {
   const base = await fixture(t, { cleanup: false });
   const fixtureName = noResources ? 'protocol-no-resources.mjs' : slowInitialize ? 'protocol-slow-initialize.mjs' : 'protocol-server.mjs';
   base.config.serverPath = fileURLToPath(new URL('./fixtures/' + fixtureName, import.meta.url));
   const configPath = path.join(base.directory, 'manager.json');
   await fs.writeFile(configPath, JSON.stringify(base.config));
-  const server = await createAdminServer(base.config, { configPath, remoteOptions });
+  const androidProfilePath=androidModulePath ? path.join(base.directory,'android.json') : undefined;
+  if(androidProfilePath) await fs.writeFile(androidProfilePath,JSON.stringify({
+    label:'Test device',adb:path.join(base.directory,'adb.exe'),serial:'emulator-5554',package:'org.example.app',
+    width:320,height:240,control:true,screens:[{id:'home',anchors:[[0,0,'ff0000'],[2,4,'000000']]},
+      {id:'rank',anchors:[[0,0,'00ff00'],[2,4,'000000']]}],actions:[{id:'scores',from:'home',to:'rank',tap:[115,103]}]
+  }));
+  const server = await createAdminServer(base.config, { configPath, remoteOptions, androidModulePath, androidProfilePath });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
   const clients = [];
@@ -257,4 +263,28 @@ test('stateless endpoint rejects sessions, oversized/batched input and unsupport
   assert.equal(tools.tools[0]._meta['openai/outputTemplate'], undefined);
   assert.equal(tools.tools[0]._meta['fixture/preserve'], true);
   assert.equal((await f.getStatus()).remoteMcp.resourceSupport, false);
+});
+
+test('compiled MTerm Android runtime shares the dashboard grant with real HTTP MCP clients',
+  {skip: !process.env.MTERM_ANDROID_TEST_MODULE && 'Supply a trusted built CLI module path for the cross-repository test'},async t=>{
+  const f=await remoteFixture(t,{androidModulePath:process.env.MTERM_ANDROID_TEST_MODULE});
+  const first=(await f.getStatus()).android;
+  assert.equal(first.mode,'off');
+  const change=async(mode,revision)=>testFetch(f.url+'/v1/android',{method:'POST',headers:HEADERS,body:JSON.stringify({mode,revision})});
+  const client=await f.client();
+  const catalog=(await client.listTools()).tools.filter(tool=>tool.name.startsWith('mterm_android_'));
+  assert.equal(catalog.length,3);
+  assert.deepEqual(catalog.find(tool=>tool.name==='mterm_android_act').inputSchema.required,['action','observationId']);
+  const grant=await change('observe',first.revision);
+  assert.equal(grant.status,200);
+  const observed=(await grant.json()).android;
+  assert.equal((await change('control',first.revision)).status,409);
+  const status=async client=>(await client.callTool({name:'mterm_android_status',arguments:{}})).structuredContent;
+  assert.deepEqual(await status(client),observed);
+  assert.equal((await change('control',observed.revision)).status,200);
+  const second=await f.client();
+  assert.equal((await status(second)).mode,'control');
+  assert.equal((await change('off',first.revision)).status,200);
+  assert.equal((await status(client)).mode,'off');
+  await assert.rejects(second.callTool({name:'mterm_android_act',arguments:{action:'scores',observationId:crypto.randomUUID()}}),error=>error.code===-32011);
 });

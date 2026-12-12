@@ -56,6 +56,18 @@ function projectToolkit(value) {
 
 // Project only the public status contract. Never relay raw upstream JSON,
 // request headers, URLs, credentials, local paths or arbitrary command output.
+const androidRevision = v => typeof v==='string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v);
+function projectAndroid(a) {
+  if(!object(a)||!['off','observe','control'].includes(a.mode)||!androidRevision(a.revision)||
+     typeof a.label!=='string'||!a.label||a.label.length>64||bool(a.canControl)===null||bool(a.busy)===null||
+     count(a.remaining)===null||a.remaining>100||!Array.isArray(a.actions)||a.actions.length>32||
+     !a.actions.every(n=>typeof n==='string'&&/^[a-z][a-z0-9_-]{0,47}$/.test(n))||
+     (a.mode!=='off'&&!date(a.expiresAt))||(a.mode==='control'&&!a.canControl))return null;
+  return {mode:a.mode,revision:a.revision,label:text(a.label,64),canControl:a.canControl,
+    expiresAt:date(a.expiresAt),remaining:a.remaining,busy:a.busy,lastScreen:text(a.lastScreen,48)||null,
+    lastOutcome:text(a.lastOutcome,64)||null,actions:a.actions,lastObservedAt:date(a.lastObservedAt)};
+}
+
 export function projectManagerStatus(value) {
   if(!object(value) || value.schemaVersion!==1 || !object(value.service) || value.service.state!=='running') {
     throw new Error('invalid_manager_status');
@@ -72,6 +84,7 @@ export function projectManagerStatus(value) {
     schemaVersion:1,
     service:{name:'MTerm-CLI Manager',version:version(value.service.version),state:'running',uptimeSeconds:count(value.service.uptimeSeconds)},
     policy,policyValid:value.policyValid===true && policy!==null,
+    android:projectAndroid(value.android),
     toolkit:projectToolkit(value.toolkit),
     toolkitJobs:object(value.toolkitJobs)?{
       available:value.toolkitJobs.available===true,
@@ -171,7 +184,7 @@ async function boundedJson(response) {
 }
 
 async function managerRequest(config,path,policy,fetcher=fetch) {
-  if(!['/v1/status','/v1/policy','/v1/toolkit','/v1/jobs/cancel','/v1/jobs/resume','/v1/jobs/submit'].includes(path) || (path==='/v1/status')!==(policy===undefined))throw new Error('unsupported_manager_route');
+  if(!['/v1/status','/v1/android','/v1/policy','/v1/toolkit','/v1/jobs/cancel','/v1/jobs/resume','/v1/jobs/submit'].includes(path) || (path==='/v1/status')!==(policy===undefined))throw new Error('unsupported_manager_route');
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),TIMEOUT_MS);
   try {
     const headers={Accept:'application/json',Authorization:`Bearer ${config.token}`};
@@ -181,13 +194,14 @@ async function managerRequest(config,path,policy,fetcher=fetch) {
       ...(policy===undefined?{}:{body:JSON.stringify(policy)}),
     });
     // In particular, never follow redirects with the service credential.
+    if(path==='/v1/android'&&response.status===409)throw new HttpError(409,'Refresh the Android session.');
     return await boundedJson(response);
   } finally {clearTimeout(timer);}
 }
 
 export async function mcpApi(request,env,ctx,path) {
   const owner=await ownerIdentity(request,env);
-  if(!['/status','/policy','/toolkit','/jobs/cancel','/jobs/resume','/jobs/submit'].includes(path))throw new HttpError(404,'Unknown MCP management action.');
+  if(!['/status','/android','/policy','/toolkit','/jobs/cancel','/jobs/resume','/jobs/submit'].includes(path))throw new HttpError(404,'Unknown MCP management action.');
   if((path==='/status' && request.method!=='GET') || (path!=='/status' && request.method!=='POST'))throw new HttpError(405,'Method not allowed.');
   let session=await readSession(request,env,ADMIN_COOKIE),cookie;
   if(path==='/status') {
@@ -210,6 +224,34 @@ export async function mcpApi(request,env,ctx,path) {
   if(!session || session.kind!=='owner' || session.user_id!==owner.user.id)throw new HttpError(401,'Refresh the MCP manager before changing policy.');
   await requireCsrf(request,session);
   const payload=await jsonBody(request,2048);
+  if(path==='/android') {
+    if(!object(payload)||Object.keys(payload).sort().join(',')!=='mode,revision'||
+       !androidRevision(payload.revision)||!['off','observe','control'].includes(payload.mode))
+      throw new HttpError(400,'Invalid Android mode or revision.');
+    const config=managerConfiguration(env);
+    if(!config)throw new HttpError(503,'The local manager is not configured.');
+    const record=(phase,outcome)=>audit(env.DB,owner.email,'mcp.android.'+phase,'mcp-manager',outcome,{mode:payload.mode});
+    // A logging outage must not block a stop request.
+    if(payload.mode!=='off')await record('request','requested');
+    let android;
+    try {
+      android=projectAndroid((await managerRequest(config,'/v1/android',payload))?.android);
+      if(!android||android.mode!==payload.mode||android.revision===payload.revision||
+         JSON.stringify(android).includes(config.token))throw new Error('unverified_mode');
+    } catch (error) {
+      if(error instanceof HttpError&&error.status===409){
+        await record('result','denied');
+        throw error;
+      }
+      await record('result','unverified');
+      throw new HttpError(502,'Android mode could not be verified. Refresh before retrying.');
+    }
+    if(payload.mode==='off') {
+      try { await record('result','allowed'); }
+      catch { return json({android,auditRecorded:false}); }
+    } else await record('result','allowed');
+    return json({android});
+  }
   if(path==='/jobs/submit') {
     const expected=payload?.kind==='vm_inventory'?'kind':
       payload?.kind==='repo_diagnostics'?'kind,relativePath,rootId':

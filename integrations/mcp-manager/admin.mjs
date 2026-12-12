@@ -94,7 +94,12 @@ export async function createAdminServer(config, { configPath, remoteOptions, and
         try {
           const body = await readJsonBody(request, MAX_BODY_BYTES);
           if (!androidModulePath || !androidSession || !body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).sort().join(',') !== 'mode,revision' || !['off', 'observe', 'control'].includes(body.mode) || typeof body.revision !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.revision)) throw new Error('invalid_android_request');
-          if (body.mode === 'control') { const policy = await readPolicy(config.policyPath); if (!policy.enabled || policy.readOnly) throw new Error('android_control_blocked'); }
+          if (body.mode !== 'off') {
+            const policy = await readPolicy(config.policyPath);
+            if (!policy.enabled || (policy.readOnly && body.mode==='control')) throw new Error('android_control_blocked');
+            if (androidSession.status().revision !== body.revision)
+              return failure(response,409,'stale_android_revision','Refresh the Android session before changing its mode.');
+          }
           return respond(response, 200, { android: androidSession.change(body.mode, body.revision) });
         } catch (error) {
           request.resume();
@@ -175,7 +180,7 @@ export async function createAdminServer(config, { configPath, remoteOptions, and
         if ((!policy.enabled || policy.readOnly) && androidSession) {
           try {
             const android = androidSession.status();
-            if (android?.mode === 'control') androidSession.change('off', android.revision);
+            if (!policy.enabled || android?.mode === 'control') androidSession.change('off', android.revision);
           } catch {
             return failure(response, 503, 'android_mode_change_failed', 'Policy was saved, but Android could not leave control mode.');
           }

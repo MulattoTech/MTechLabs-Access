@@ -13,11 +13,7 @@ const MAX_HTTP_REQUESTS = 64;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_RECENT_TOOL_CALLS = 32;
 const MAY_START_BACKGROUND_WORK = new Set(['start_process', 'start_search', 'interact_with_process']);
-const ANDROID_TOOLS = [
-  { name: 'mterm_android_status', description: 'Read the current Android integration status.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
-  { name: 'mterm_android_observe', description: 'Observe the connected Android device without changing it.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
-  { name: 'mterm_android_act', description: 'Perform an approved action on the connected Android device.', inputSchema: { type: 'object', properties: { action: { type: 'string' }, target: { type: 'string' } }, required: ['action'], additionalProperties: false } },
-];
+const ANDROID_TOOLS = new Set(['mterm_android_status','mterm_android_observe','mterm_android_act']);
 const POLICY_DENIALS = new Map([
   [-32010, 'Managed tools are paused. This request was not executed.'],
   [-32011, 'This tool is not allowed by the managed read-only policy. This request was not executed.'],
@@ -226,21 +222,23 @@ export function createRemoteMcp(config, {
     const options = { timeout: upstreamTimeoutMs };
     server.setRequestHandler(sdk.ListToolsRequestSchema, request => invoke(async () => {
       const result = await owned.client.listTools(request.params, options);
-      lastToolListCount = result.tools.length;
       const tools = hasResources ? result.tools : result.tools.map(toolWithoutUnsupportedUi);
       const androidTools = Array.isArray(androidSession?.tools)
-        ? androidSession.tools.filter(tool => ANDROID_TOOLS.some(allowed => allowed.name === tool?.name)) : [];
-      return androidTools.length ? { ...result, tools: [...tools, ...androidTools.filter(tool => !tools.some(existing => existing.name === tool.name))] } : { ...result, tools };
+        ? androidSession.tools.filter(tool => ANDROID_TOOLS.has(tool?.name)) : [];
+      const listed = androidSession ? tools.filter(tool=>!ANDROID_TOOLS.has(tool.name)) : tools;
+      if (androidTools.length&&!request.params?.cursor) listed.push(...androidTools);
+      lastToolListCount = listed.length;
+      return { ...result, tools:listed };
     }));
-    server.setRequestHandler(sdk.CallToolRequestSchema, request => invoke(
+    server.setRequestHandler(sdk.CallToolRequestSchema, (request, extra) => invoke(
       async () => {
-        if (!androidSession || !ANDROID_TOOLS.some(tool => tool.name === request.params.name))
+        if (!androidSession || !ANDROID_TOOLS.has(request.params.name))
           return owned.client.callTool(request.params, sdk.CallToolResultSchema, options);
         const mode = androidSession.status()?.mode;
         if ((request.params.name === 'mterm_android_observe' && !['observe', 'control'].includes(mode)) ||
             (request.params.name === 'mterm_android_act' && mode !== 'control'))
           throw new sdk.McpError(-32011, 'Android mode does not permit this operation.');
-        return callAndroidAdmitted(request.params.name, request.params.arguments ?? {});
+        return callAndroidAdmitted(request.params.name, request.params.arguments ?? {}, extra?.signal);
       },
       { toolName: request.params.name },
     ));
@@ -256,8 +254,9 @@ export function createRemoteMcp(config, {
     return server;
   }
 
-  async function callAndroidAdmitted(name, args) {
-    if (!androidSession || !['mterm_android_status', 'mterm_android_observe', 'mterm_android_act'].includes(name))
+  async function callAndroidAdmitted(name, args, signal) {
+    const revision=androidSession?.status().revision;
+    if (!androidSession || !ANDROID_TOOLS.has(name))
       throw new sdk.McpError(-32020, 'Android integration is unavailable.');
     if (!androidCoordinator) {
       if (!androidCoordinatorStarting) androidCoordinatorStarting = createCoordinator({
@@ -270,12 +269,14 @@ export function createRemoteMcp(config, {
       const queued = androidCoordinator.enqueue({ ticketId, toolName: name, expiresAt: Date.now() + 30000 });
       if (!queued.accepted) throw new sdk.McpError(queued.error.code, queued.error.message);
       for (;;) {
+        if (signal?.aborted || stopping || androidSession.status().revision!==revision)
+          throw new sdk.McpError(-32011,'Android session changed while queued.');
         const admission = androidCoordinator.tryAcquire(ticketId, policy => checkToolPolicy(policy, name, args));
         if (admission.error) throw new sdk.McpError(admission.error.code, admission.error.message);
         if (admission.granted) break;
         await delay(40);
       }
-      return await androidSession.call(name, args);
+      return await androidSession.call(name, args, signal);
     } catch (error) {
       if (error instanceof sdk.McpError) throw error;
       throw new sdk.McpError(-32017, 'Shared admission coordination is unavailable. This request was not executed.');

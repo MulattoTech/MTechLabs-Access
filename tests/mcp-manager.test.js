@@ -410,3 +410,31 @@ test('job submission is owner-scoped, strictly typed, verified and never accepts
   const events=await rows(env.DB,"SELECT * FROM audit WHERE target='mcp-manager' ORDER BY id");
   assert.deepEqual(events.map(x=>x.outcome),['requested','allowed']);assert.equal(JSON.stringify(events).includes('MyRepo'),false);
 });
+
+test('Android projects only bounded session metadata and requires fresh owner authorization',async t=>{
+ const env=await fixture(t), revision=crypto.randomUUID();
+ const android={mode:'observe',revision,label:'Test device',canControl:true,expiresAt:new Date(Date.now()+300000).toISOString(),remaining:10,busy:false,lastScreen:null,lastOutcome:null,actions:['open'],lastObservedAt:null};
+ const raw={...sample(),android:{...android,serial:'private',image:'hidden',adb:'secret'}};
+ assert.deepEqual(projectManagerStatus(raw).android,android);
+ assert.equal(projectManagerStatus({...raw,android:{...android,mode:'shell'}}).android,null);
+ const calls=mockNetwork(t,()=>Response.json({android:raw.android}));
+ const url='/admin/mcp/api/android', request={mode:'observe',revision:crypto.randomUUID()};
+ assert.equal((await post(env,request,{'X-CSRF-Token':''},url)).status,403);
+ for(const invalid of [{...request,mode:'shell'},{...request,serial:'x'},{...request,revision:'old'}])
+   assert.equal((await post(env,invalid,{},url)).status,400);
+ const r=await post(env,request,{},url);
+ assert.equal(r.status,200);assert.deepEqual(await r.json(),{android});
+ assert.deepEqual(calls.map(c=>c.url),[ORIGIN+'/v1/android']);
+ assert.equal((await post(env,{...request,mode:'control'}, {},url)).status,502);
+});
+
+test('Android stop remains verifiable during an audit write outage, and stale changes are not retried',async t=>{
+ const env=await fixture(t),url='/admin/mcp/api/android',revision=crypto.randomUUID();
+ const off={mode:'off',revision:crypto.randomUUID(),label:'Lab',canControl:true,expiresAt:null,remaining:0,busy:false,lastScreen:null,lastOutcome:'stopped',actions:[],lastObservedAt:null};
+ const calls=mockNetwork(t,(_,options)=>JSON.parse(options.body).mode==='off'?Response.json({android:off}):Response.json({}, {status:409}));
+ assert.equal((await post(env,{mode:'observe',revision},{},url)).status,409);
+ await run(env.DB,"CREATE TRIGGER fail_android_audit BEFORE INSERT ON audit WHEN NEW.action LIKE 'mcp.android.%' BEGIN SELECT RAISE(FAIL,'offline'); END");
+ const result=await post(env,{mode:'off',revision},{},url);
+ assert.equal(result.status,200);assert.deepEqual((await result.json()).android,off);
+ assert.equal(calls.length,2);
+});
