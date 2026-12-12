@@ -120,6 +120,22 @@ test('real SDK HTTP initialize/list/call forwards actual tools, resources, promp
   assert.ok(status.remoteMcp.observedClients[0].lastInitializedAt);
 });
 
+test('Android tools join the authenticated SDK bridge and calls reach the owned session', async t => {
+  const tools = ['mterm_android_status', 'mterm_android_observe', 'mterm_android_act'].map(name => ({ name, description: name, inputSchema: { type: 'object', properties: {} } }));
+  const calls = [];
+  let mode = 'off';
+  const session = { tools, status: () => ({ mode }), change() {}, async stop() {}, async call(name, args) { calls.push([name, args]); return { content: [{ type: 'text', text: 'android-ok' }] }; } };
+  const f = await remoteFixture(t, { androidSession: session });
+  const client = await f.client();
+  const listed = await client.listTools();
+  assert.ok(tools.every(tool => listed.tools.some(item => item.name === tool.name)));
+  await assert.rejects(client.callTool({ name: 'mterm_android_observe', arguments: {} }), error => error.code === -32011);
+  mode = 'control';
+  const result = await client.callTool({ name: 'mterm_android_status', arguments: {} });
+  assert.equal(result.content[0].text, 'android-ok');
+  assert.deepEqual(calls, [['mterm_android_status', {}]]);
+});
+
 test('remote calls preserve read-only and pause policy; protocol discovery remains available', async t => {
   const f = await remoteFixture(t);
   await fs.writeFile(f.config.policyPath, JSON.stringify({ enabled: true, readOnly: true, maxInflight: 1 }));

@@ -8,9 +8,9 @@ import { createAdminServer, loadTokenDigest } from '../admin.mjs';
 import { fixture, TEST_TOKEN } from './helpers.mjs';
 import { readPolicy } from '../lib/policy.mjs';
 
-async function adminFixture(t) {
+async function adminFixture(t, options = {}) {
   const f = await fixture(t, { cleanup: false });
-  const server = await createAdminServer(f.config);
+  const server = await createAdminServer(f.config, options);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
@@ -41,6 +41,45 @@ async function adminFixture(t) {
   return { ...f, request };
 }
 
+test('optional Android session is authenticated, policy gated, revision checked, and stopped on shutdown', async t => {
+  const f = await fixture(t, { cleanup: false });
+  const modulePath = path.join(f.directory, 'android-test-module.mjs');
+  const profilePath = path.join(f.directory, 'profile.json');
+  const stoppedPath = path.join(f.directory, 'stopped');
+  await fs.writeFile(profilePath, '{}');
+  await fs.writeFile(modulePath, `
+    const tools = ['mterm_android_status','mterm_android_observe','mterm_android_act'].map(name => ({name,description:name,inputSchema:{type:'object',properties:{}}}));
+    let mode = 'off'; let revision = '11111111-1111-4111-8111-111111111111';
+    export async function loadAndroid(profile) {
+      if (profile !== ${JSON.stringify(profilePath)}) throw new Error('bad profile');
+      return { tools, call: async name => ({content:[{type:'text',text:name}]}), status: () => ({available:true,mode,revision}),
+        change: (next, expected) => { if (expected !== revision) throw new Error('stale'); mode=next; revision='22222222-2222-4222-8222-222222222222'; return {available:true,mode,revision}; }, stop: async () => { mode='off'; await (await import('node:fs/promises')).writeFile(${JSON.stringify(stoppedPath)}, 'stopped'); } };
+    }
+  `);
+  const server = await createAdminServer(f.config, { androidModulePath: modulePath, androidProfilePath: profilePath });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const request = ({ method = 'GET', url = '/v1/status', bearer = TEST_TOKEN, body } = {}) => new Promise((resolve, reject) => {
+    const data = body === undefined ? undefined : JSON.stringify(body);
+    const req = http.request({ host: '127.0.0.1', port: server.address().port, method, path: url, headers: { Host: '127.0.0.1:19740', ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}), ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}) } }, res => {
+      let text = ''; res.on('data', chunk => { text += chunk; }); res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(text) }));
+    }); req.once('error', reject); req.end(data);
+  });
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); await fs.rm(f.directory, { recursive: true, force: true }); });
+  assert.equal((await request()).body.android.available, true);
+  await fs.writeFile(f.config.policyPath, JSON.stringify({ enabled: true, readOnly: true, maxInflight: 1 }));
+  assert.equal((await request({ method: 'POST', url: '/v1/android', bearer: null, body: { mode: 'observe', revision: '11111111-1111-4111-8111-111111111111' } })).status, 401);
+  assert.equal((await request({ method: 'POST', url: '/v1/android', body: { mode: 'observe', revision: 'stale' } })).status, 400);
+  assert.equal((await request({ method: 'POST', url: '/v1/android', body: { mode: 'control', revision: '11111111-1111-4111-8111-111111111111' } })).status, 403);
+  const changed = await request({ method: 'POST', url: '/v1/android', body: { mode: 'observe', revision: '11111111-1111-4111-8111-111111111111' } });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.body.android.mode, 'observe');
+  await fs.writeFile(f.config.policyPath, JSON.stringify({ enabled: true, readOnly: false, maxInflight: 1 }));
+  assert.equal((await request({ method: 'POST', url: '/v1/android', body: { mode: 'control', revision: changed.body.android.revision } })).status, 200);
+  await new Promise(resolve => server.close(resolve));
+  await server.managedClosed;
+  assert.equal(await fs.readFile(stoppedPath, 'utf8'), 'stopped');
+});
+
 test('admin requires bearer authentication for every path and never returns CORS permission', async t => {
   const f = await adminFixture(t);
   for (const bearer of [null, '', 'wrong-token-even-though-it-is-long-enough-1234']) {
@@ -50,6 +89,7 @@ test('admin requires bearer authentication for every path and never returns CORS
     assert.equal(result.text.includes(TEST_TOKEN), false);
   }
   assert.equal((await f.request({ url: '/unknown', bearer: null })).status, 401);
+  assert.equal((await f.request({ method: 'POST', url: '/v1/android', body: { mode: 'off', revision: '11111111-1111-4111-8111-111111111111' } })).status, 400);
 });
 
 test('admin enforces Host and Origin without trusting forwarded headers', async t => {

@@ -27,6 +27,7 @@ export const READ_ONLY_TOOLS = new Set([
   'mterm_system_inventory', 'mterm_container_list',
   'mterm_vm_list', 'mterm_vm_inspect', 'mterm_vm_network_map', 'mterm_vm_disk_health',
   'mterm_vm_diagnostics', 'mterm_vm_change_plan',
+  'mterm_android_status', 'mterm_android_observe',
   'mterm_repo_inspect', 'mterm_code_diagnostics', 'mterm_code_review_diff',
   'mterm_code_symbols', 'mterm_code_references',
   'mterm_job_status', 'mterm_job_logs',

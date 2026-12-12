@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { loadConfig, parseArguments, managerInstance } from './lib/config.mjs';
 import { loadTokenDigest } from './lib/token.mjs';
 import { validateDevIsolation, acquireDevOwnership } from './lib/dev-instance.mjs';
-import { atomicWriteJson, validatePolicy } from './lib/policy.mjs';
+import { atomicWriteJson, validatePolicy, readPolicy } from './lib/policy.mjs';
 import { collectStatus } from './lib/status.mjs';
 import { readJsonBody } from './lib/http-body.mjs';
 import { createRemoteMcp } from './remote.mjs';
@@ -49,15 +49,27 @@ async function readPolicyBody(request) {
   return validatePolicy(await readJsonBody(request, MAX_BODY_BYTES));
 }
 
-export async function createAdminServer(config, { configPath, remoteOptions } = {}) {
+export async function createAdminServer(config, { configPath, remoteOptions, androidModulePath, androidProfilePath } = {}) {
   const instance = managerInstance(config);
   if (instance) config = await validateDevIsolation(config, configPath);
+  if ((androidModulePath === undefined) !== (androidProfilePath === undefined) ||
+      (androidModulePath !== undefined && (!path.isAbsolute(androidModulePath) || !path.isAbsolute(androidProfilePath) || instance))) throw new Error('invalid_android_configuration');
+  let androidSession = null;
+  if (androidModulePath) {
+    try {
+      const module = await import(pathToFileURL(androidModulePath).href);
+      if (typeof module.loadAndroid !== 'function') throw new Error('invalid_android_module');
+      const loaded = await module.loadAndroid(androidProfilePath);
+      if (!loaded || !Array.isArray(loaded.tools) || typeof loaded.call !== 'function' || typeof loaded.status !== 'function' || typeof loaded.change !== 'function' || typeof loaded.stop !== 'function') throw new Error('invalid_android_session');
+      androidSession = loaded;
+    } catch { androidSession = null; }
+  }
   const tokenDigest = await loadTokenDigest(config.tokenPath);
   const startedAt = Date.now();
   let writeChain = Promise.resolve();
   const hosts = instance ? new Set(['127.0.0.1:' + instance.port, 'localhost:' + instance.port]) : ALLOWED_HOSTS;
   const origins = instance ? new Set([...hosts].map(host => 'http://' + host)) : ALLOWED_ORIGINS;
-  const remote = createRemoteMcp(config, { ...remoteOptions, configPath });
+  const remote = createRemoteMcp(config, { ...remoteOptions, configPath, androidSession: androidSession ?? remoteOptions?.androidSession });
   const ownership = instance ? await acquireDevOwnership(config) : null;
   const requests = new Set();
   const server = http.createServer({ maxHeaderSize: 8192 }, (request, response) => {
@@ -74,7 +86,21 @@ export async function createAdminServer(config, { configPath, remoteOptions } = 
       }
       if (request.url === '/v1/status' && request.method === 'GET') {
         request.resume();
-        return respond(response, 200, { ...await collectStatus(config, startedAt), remoteMcp: remote.status() });
+        let android = null;
+        if (androidModulePath) { try { android = androidSession ? androidSession.status() : { available: false }; } catch { android = { available: false }; } }
+        return respond(response, 200, { ...await collectStatus(config, startedAt), remoteMcp: remote.status(), ...(androidModulePath ? { android } : {}) });
+      }
+      if (request.url === '/v1/android' && request.method === 'POST') {
+        try {
+          const body = await readJsonBody(request, MAX_BODY_BYTES);
+          if (!androidModulePath || !androidSession || !body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).sort().join(',') !== 'mode,revision' || !['off', 'observe', 'control'].includes(body.mode) || typeof body.revision !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.revision)) throw new Error('invalid_android_request');
+          if (body.mode === 'control') { const policy = await readPolicy(config.policyPath); if (!policy.enabled || policy.readOnly) throw new Error('android_control_blocked'); }
+          return respond(response, 200, { android: androidSession.change(body.mode, body.revision) });
+        } catch (error) {
+          request.resume();
+          const blocked = error?.message === 'android_control_blocked';
+          return failure(response, blocked ? 403 : 400, blocked ? 'android_control_blocked' : 'invalid_android_request', blocked ? 'Android control requires enabled writable policy.' : 'Android integration is unavailable or the request is invalid.');
+        }
       }
       if (request.url === '/mcp') return remote.handle(request, response);
       if (request.url === '/v1/toolkit' && request.method === 'GET') {
@@ -154,7 +180,7 @@ export async function createAdminServer(config, { configPath, remoteOptions } = 
         });
       }
       request.resume();
-      if (request.url === '/v1/status' || request.url === '/v1/policy' || request.url === '/v1/toolkit' ||
+      if (request.url === '/v1/status' || request.url === '/v1/policy' || request.url === '/v1/android' || request.url === '/v1/toolkit' ||
           request.url === '/v1/jobs/cancel' || request.url === '/v1/jobs/resume' || request.url === '/v1/jobs/submit') {
         return failure(response, 405, 'method_not_allowed', 'This method is not supported.');
       }
@@ -184,6 +210,7 @@ export async function createAdminServer(config, { configPath, remoteOptions } = 
   const drain = () => closing ??= (async () => {
     const runnerClosed = jobRunner?.close();
     await Promise.all([runnerClosed, remote.close(), ...requests]);
+    await androidSession?.stop();
     await writeChain;
     await ownership?.release();
   })().then(resolveClosed, rejectClosed);
@@ -213,9 +240,11 @@ export async function createAdminServer(config, { configPath, remoteOptions } = 
 
 async function main() {
   try {
-    const args = parseArguments(process.argv.slice(2), ['config']);
+    const args = parseArguments(process.argv.slice(2), ['config', 'android-module', 'android-profile']);
+    if ((args['android-module'] === undefined) !== (args['android-profile'] === undefined) ||
+        (args['android-module'] && (!path.isAbsolute(args['android-module']) || !path.isAbsolute(args['android-profile'])))) throw new Error('invalid_android_arguments');
     const config = await loadConfig(args.config);
-    const server = await createAdminServer(config, { configPath: args.config });
+    const server = await createAdminServer(config, { configPath: args.config, androidModulePath: args['android-module'], androidProfilePath: args['android-profile'] });
     server.once('error', () => {
       process.stderr.write('MCP Manager admin could not bind its loopback port.\n');
       process.exitCode = 1;

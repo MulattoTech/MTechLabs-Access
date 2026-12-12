@@ -9,6 +9,11 @@ const MAX_HTTP_REQUESTS = 64;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_RECENT_TOOL_CALLS = 32;
 const MAY_START_BACKGROUND_WORK = new Set(['start_process', 'start_search', 'interact_with_process']);
+const ANDROID_TOOLS = [
+  { name: 'mterm_android_status', description: 'Read the current Android integration status.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'mterm_android_observe', description: 'Observe the connected Android device without changing it.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'mterm_android_act', description: 'Perform an approved action on the connected Android device.', inputSchema: { type: 'object', properties: { action: { type: 'string' }, target: { type: 'string' } }, required: ['action'], additionalProperties: false } },
+];
 const POLICY_DENIALS = new Map([
   [-32010, 'Managed tools are paused. This request was not executed.'],
   [-32011, 'This tool is not allowed by the managed read-only policy. This request was not executed.'],
@@ -52,6 +57,7 @@ export function createRemoteMcp(config, {
   upstreamTimeoutMs = 125000,
   maxHttpRequests = MAX_HTTP_REQUESTS,
   sdkLoader = loadSdk,
+  androidSession,
 } = {}) {
   if (!Number.isInteger(maxHttpRequests) || maxHttpRequests < 1 || maxHttpRequests > MAX_HTTP_REQUESTS) throw new Error('invalid_http_concurrency');
   // DEV management is source-qualified independently; real upstream execution
@@ -215,10 +221,21 @@ export function createRemoteMcp(config, {
     server.setRequestHandler(sdk.ListToolsRequestSchema, request => invoke(async () => {
       const result = await owned.client.listTools(request.params, options);
       lastToolListCount = result.tools.length;
-      return hasResources ? result : { ...result, tools: result.tools.map(toolWithoutUnsupportedUi) };
+      const tools = hasResources ? result.tools : result.tools.map(toolWithoutUnsupportedUi);
+      const androidTools = Array.isArray(androidSession?.tools)
+        ? androidSession.tools.filter(tool => ANDROID_TOOLS.some(allowed => allowed.name === tool?.name)) : [];
+      return androidTools.length ? { ...result, tools: [...tools, ...androidTools.filter(tool => !tools.some(existing => existing.name === tool.name))] } : { ...result, tools };
     }));
     server.setRequestHandler(sdk.CallToolRequestSchema, request => invoke(
-      () => owned.client.callTool(request.params, sdk.CallToolResultSchema, options),
+      async () => {
+        if (!androidSession || !ANDROID_TOOLS.some(tool => tool.name === request.params.name))
+          return owned.client.callTool(request.params, sdk.CallToolResultSchema, options);
+        const mode = androidSession.status()?.mode;
+        if ((request.params.name === 'mterm_android_observe' && !['observe', 'control'].includes(mode)) ||
+            (request.params.name === 'mterm_android_act' && mode !== 'control'))
+          throw new sdk.McpError(-32011, 'Android mode does not permit this operation.');
+        return androidSession.call(request.params.name, request.params.arguments ?? {});
+      },
       { toolName: request.params.name },
     ));
     if (hasResources) {
