@@ -21,7 +21,7 @@ function updateConcurrencyPreview(){
 }
 function markPolicyDirty(){dirty=true;$('#mcp-policy-state').textContent='Unsaved edits. Background refresh is paused.';$('#mcp-policy-state').classList.add('mcp-policy-dirty');}
 function notice(message,error=false,kind='policy'){const node=$('#mcp-notice');node.textContent=message;node.classList.remove('hidden');node.classList.toggle('error',error);noticeKind=kind;}
-async function api(path,body){const response=await fetch('/admin/mcp/api'+path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf||''},body:JSON.stringify(body),cache:'no-store'});const value=await response.json();if(!response.ok)throw Error(value.error||'The request could not be completed.');return value;}
+async function api(path,body){const response=await fetch('/admin/mcp/api'+path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf||''},body:JSON.stringify(body),cache:'no-store'});const value=await response.json();if(!response.ok){const error=Error(value.error||'The request could not be completed.');error.status=response.status;throw error;}return value;}
 function evidence(label,state,detail){return `<article><h3>${esc(label)}</h3><span class="mcp-state" data-state="${state===true?'yes':state===false?'no':'unknown'}">${state===true?'Verified':state===false?'Not verified':'Unknown'}</span><p class="small muted">${esc(detail)}</p></article>`;}
 function remoteStatus(remote){
   if(!remote)return '<p class="muted">Remote protocol status is unknown. No client sign-in or endpoint health has been assumed.</p>';
@@ -119,6 +119,26 @@ function renderToolkit(status) {
           (action?'<button class="button secondary" type="button" data-mcp-job-action="'+action+'" data-mcp-job-id="'+esc(job.id)+'">'+(action==='cancel'?'Cancel':'Resume')+'</button>':'—')+'</td></tr>';
       }).join('')+'</tbody></table></div>':'<p class="muted">No durable jobs have been submitted.</p>');
 }
+function renderAndroid(android){
+  const mode=$('#mcp-android-mode'),content=$('#mcp-android-content'),installed=android&&typeof android==='object';
+  if(!installed){mode.textContent='Not installed';content.innerHTML='<p class="muted">Android gameplay is not installed or is not reported by this manager. No device, screen, or control capability is assumed.</p>';}
+  else{
+    const known=['off','observe','control'].includes(android.mode),labels={off:'Off',observe:'Observe only',control:'Control active'};
+    mode.textContent=known?labels[android.mode]:'Unknown mode';
+    const actions=Array.isArray(android.actions)?android.actions:[];
+    const expiry=android.expiresAt?time(android.expiresAt):'No expiry reported';
+    const until=Date.parse(android.expiresAt||'');
+    const remaining=Number.isFinite(until)?`${Math.max(0,Math.ceil((until-Date.now())/1000))} seconds`:(Number.isFinite(android.remaining)?`${Math.max(0,Math.floor(android.remaining))} seconds reported`:'Unknown');
+    content.innerHTML=`<dl class="mcp-metrics">${metric('Device label',android.label||'Unknown')}${metric('Session revision',android.revision||'Unknown')}${metric('Control capability',bool(android.canControl))}${metric('Session expires',expiry)}<dt>Time remaining</dt><dd id="mcp-android-countdown">${esc(remaining)}</dd>${metric('Session busy',bool(android.busy))}${metric('Last screen',android.lastScreen||'No screen observed')}${metric('Last outcome',android.lastOutcome||'No outcome reported')}${metric('Last observed',time(android.lastObservedAt))}</dl><p class="small">Reported actions: ${actions.length?actions.map(esc).join(', '):'None reported'}</p>`;
+  }
+  const ready=Boolean(snapshot?.connected&&csrf&&!busy),policy=snapshot?.status?.policy;
+  const managerAllows=policy?.enabled===true&&policy?.readOnly===false;
+  document.querySelectorAll('[data-android-mode]').forEach(button=>{
+    const target=button.dataset.androidMode,isEmergency=button.hasAttribute('data-android-emergency');
+    button.disabled=!ready||!installed||android?.busy===true||(target==='control'&&(!android?.canControl||!managerAllows))||(isEmergency&&android?.mode!=='control');
+    button.title=target==='control'&&!managerAllows?'Enable manager execution and disable read-only policy first.':'';
+  });
+}
 function render(){
   const value=snapshot,status=value?.status,entries=status?.inventory?.entries||[],tested=entries.filter(item=>item.tested===true).length,isShared=shared(status);
   $('#mcp-owner').textContent=value?`Signed in as ${value.owner}. Local tool management remains owner-only.`:'Owner session unavailable.';
@@ -126,6 +146,7 @@ function render(){
   $('#mcp-evidence').innerHTML=evidence('Service configuration',value?.configured,value?.configured?'The Worker has an approved fixed origin and protected service credential.':'The private local-manager connection is not configured.')+
     evidence('Manager connection',value?.connected,value?.connected?'The local manager returned a valid status response.':'The PC, manager or private route may be unavailable. Controls remain disabled.')+
     evidence('Recorded client tests',entries.length?tested>0:null,entries.length?`${tested} of ${entries.length} inventory entries have recorded passing tests. These do not verify current browser sign-in.`:'No client test evidence has been returned.');
+  renderAndroid(status?.android);
   $('#mcp-policy-fields').disabled=busy||!value?.connected||!status?.policyValid;
   if(!dirty&&status?.policy){$('#mcp-enabled').checked=status.policy.enabled;$('#mcp-readonly').checked=status.policy.readOnly;$('#mcp-inflight').value=String(status.policy.maxInflight);}
   updateConcurrencyPreview();
@@ -146,6 +167,18 @@ function render(){
   renderToolkit(status);
 }
 async function refresh(){if(busy)return;busy=true;$('#mcp-refresh').disabled=true;try{snapshot=await api('/status');csrf=snapshot.csrf;if(!snapshot.connected)notice(snapshot.configured?'Local manager is unavailable. Policy state could not be verified; check its PC service and private route before retrying.':'Private manager connection is not configured. Status is unavailable and controls are disabled.',true,'connection');else if(noticeKind==='connection'){$('#mcp-notice').classList.add('hidden');noticeKind=null;}}catch(error){snapshot=null;csrf=null;notice(error.message,true,'connection');}finally{busy=false;$('#mcp-refresh').disabled=false;render();}}
+document.querySelector('#mcp-android-actions').addEventListener('click',async event=>{
+  const button=event.target.closest('[data-android-mode]');
+  if(!button||button.disabled||busy)return;
+  const android=snapshot?.status?.android,mode=button.dataset.androidMode;
+  if(!android||!['off','observe','control'].includes(mode)||!snapshot?.connected||!csrf)return;
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(android.revision||'')){notice('Android session revision is invalid. Refresh status before changing its mode.',true);return;}
+  if(mode==='control'&&!confirm('Enable time-limited Android device control? This can send gameplay actions to the connected device.'))return;
+  busy=true;$('#mcp-refresh').disabled=true;renderAndroid(android);
+  try{await api('/android',{mode,revision:android.revision});notice(mode==='off'?(button.hasAttribute('data-android-emergency')?'Emergency stop sent.':'Android session turned off.'):mode==='observe'?'Android observe-only mode requested.':'Android control requested; verify the returned session status below.');}
+  catch(error){if(error.status===409){notice('Android status changed in another client. Refreshed the latest session; review it before trying again.',true);busy=false;$('#mcp-refresh').disabled=false;await refresh();return;}notice(error.message,true);}
+  finally{if(busy){busy=false;$('#mcp-refresh').disabled=false;await refresh();}}
+});
 $('#mcp-refresh').addEventListener('click',()=>refresh());
 $('#mcp-copy-endpoint').addEventListener('click',async()=>{const input=$('#mcp-endpoint');try{await navigator.clipboard.writeText(input.value);notice('Endpoint URL copied. Complete OAuth owner sign-in separately in each AI client.');}catch{input.focus();input.select();notice('Select and copy the endpoint URL, then complete owner sign-in separately in each AI client.');}});
 $('#mcp-policy').addEventListener('change',markPolicyDirty);
@@ -218,4 +251,5 @@ $('#mcp-jobs').addEventListener('click',async event=>{
 });
 document.addEventListener('visibilitychange',()=>{if(!document.hidden && !dirty && !toolkitDirty)refresh();});
 setInterval(()=>{if(!document.hidden && !dirty && !toolkitDirty && !busy)refresh();},30000);
+setInterval(()=>{const android=snapshot?.status?.android,node=$('#mcp-android-countdown');if(!node||!android)return;const expires=Date.parse(android.expiresAt||'');if(Number.isFinite(expires)){const left=Math.max(0,Math.ceil((expires-Date.now())/1000));node.textContent=`${left} seconds${left===0?' · expired':''}`;}},1000);
 refresh();
