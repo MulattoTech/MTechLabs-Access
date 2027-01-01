@@ -113,9 +113,15 @@ test('says so when going back fails too', async () => {
 });
 
 test('a running MJobs trial is recognised, and stops the switch before anything changes', async () => {
-  const commands = ['python.exe -I H:\\DEV\\Orca-Ops\\mjobs-trial\\watch.py --guard', 'pwsh -Command "while (1) { python -B H:/DEV/Orca-Ops/mjobs-trial/watch.py --guard; sleep 5 }"',
-    'python.exe H:\\DEV\\Orca-Ops\\mjobs-trial\\watch.py --report', 'python.exe H:\\other\\watch.py --guard', null];
-  assert.deepEqual(trialGuards(commands.map((command, pid) => ({ pid, command }))).map(item => item.pid), [0, 1]);
+  const guards = [
+    '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoProfile -File H:\\DEV\\Orca-Ops\\mjobs-trial\\guard.ps1',
+    '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Login -Command "pwsh -NoProfile -File H:\\DEV\\Orca-Ops\\mjobs-trial\\guard.ps1"',
+    'pwsh -File guard.ps1', 'pwsh.exe -File "D:/else where/Guard.PS1"', '"C:\\Python312\\python.exe" -I -B -X utf8 watch.py --guard',
+    'python.exe -I H:\\DEV\\Orca-Ops\\mjobs-trial\\watch.py --guard', 'pwsh -Command "while (1) { python -B H:/DEV/Orca-Ops/mjobs-trial/watch.py --guard; sleep 5 }"',
+  ];
+  const others = ['python.exe H:\\DEV\\Orca-Ops\\mjobs-trial\\watch.py --report', 'pwsh -File H:\\x\\safeguard.ps1', 'pwsh -File H:\\x\\guard.ps1x', 'node.exe H:\\DEV\\guard.ps\\index.js', null];
+  const found = trialGuards([...guards, ...others].map((command, pid) => ({ pid, command })));
+  assert.deepEqual(found.map(item => item.pid), guards.map((_, pid) => pid));
   const { calls, ops } = recorder({ blocked: 'trial' });
   const result = await runSwitch(job, ops);
   assert.deepEqual([calls, result.blocked, result.switched, result.reason], [['finish'], true, false, 'trial']);
