@@ -11,6 +11,7 @@ import { atomicWriteJson, checkToolPolicy, RESOURCE_GATED_TOOLS, QUEUE_CAPACITY,
 import { createCoordinator, coordinationError, isCoordinationBusy } from './lib/coordinator.mjs';
 import { createLineFramer, errorResponse, requestKey } from './lib/framing.mjs';
 import { ENGINEERING_TOOLS, isEngineeringTool, executeEngineeringTool } from './lib/engineering-tools.mjs';
+import { shortenDescriptions } from './lib/short-descriptions.mjs';
 
 export async function startGateway({
   config,
@@ -418,6 +419,9 @@ export async function startGateway({
       updateReservation(record.ticketId, 'release');
     }
     if (record.message.method === 'initialize' && Object.hasOwn(message, 'result') && !message.error) initialized = true;
+    if (config.shortToolTexts && record.message.method === 'tools/list' && Array.isArray(message.result?.tools)) {
+      message.result.tools = shortenDescriptions(message.result.tools);
+    }
     if (record.message.method === 'tools/list' && !record.message.params?.cursor &&
         Array.isArray(message.result?.tools)) {
       const known = new Set(message.result.tools.map(item => item.name));

@@ -5,7 +5,7 @@ const REQUIRED_PATHS = [
   'nodePath', 'serverPath', 'serverPackageJsonPath', 'stateDirectory',
   'policyPath', 'tokenPath', 'inventoryPath',
 ];
-const ALLOWED_KEYS = new Set(['schemaVersion', ...REQUIRED_PATHS, 'minimumFreeMemoryMiB', 'minimumFreeDiskMiB', 'instance']);
+const ALLOWED_KEYS = new Set(['schemaVersion', ...REQUIRED_PATHS, 'minimumFreeMemoryMiB', 'minimumFreeDiskMiB', 'instance', 'shortToolTexts']);
 
 export function normalizePortNumber(value, fallback = 19740) {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1024 || value > 65535) return fallback;
@@ -85,6 +85,7 @@ export function validateConfig(input) {
   if (new Set(REQUIRED_PATHS.map(key => path.resolve(input[key]))).size !== REQUIRED_PATHS.length) {
     throw new Error('overlapping_config_paths');
   }
+  if (Object.hasOwn(input, 'shortToolTexts') && typeof input.shortToolTexts !== 'boolean') throw new Error('invalid_config');
   const instance = managerInstance(input);
   return Object.freeze({ ...input, minimumFreeMemoryMiB, minimumFreeDiskMiB, ...(instance ? { instance } : {}) });
 }

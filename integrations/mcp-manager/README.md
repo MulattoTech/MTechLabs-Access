@@ -445,6 +445,23 @@ orchestration, GPU job scheduling, and operating-system-enforced isolation.
 None of these is claimed to be implemented by the capability switches.
 
 
+## Short tool texts
+
+Set `"shortToolTexts": true` in `manager.json` to list Desktop Commander's tools with
+shorter descriptions. A client that loads a tool re-reads its description on every model
+request, so their length costs tokens each time. Names, schemas, annotations, behaviour and
+the 28 engineering tools do not change. Off by default, and it takes effect when a gateway
+starts.
+
+Each short text in `lib/short-descriptions.mjs` is bound to the SHA-256 of the upstream text
+it was written from, as 0.3.9 sends it (0.3.1 differs only in `kill_process`). When an upstream update changes a
+text, that tool keeps upstream's words without indentation and the repeated paragraphs, until
+its short text is reviewed. `node measure-tool-texts.mjs LIST.json` compares a saved
+`tools/list` before and after, and names every short text that no longer matches.
+
+Undo: remove the key and restart the gateways. A manager from before this option refuses a
+configuration that has the key, so remove it before going back to an older copy.
+
 ## Engineering tool descriptions
 
 The 28 MTerm engineering tools use static plain-text sections for purpose, inputs,
