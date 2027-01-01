@@ -2,6 +2,7 @@
 // AI-Change: 2027-01-01-short-tool-texts (Anthropic / Claude; self-reported)
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -15,9 +16,11 @@ const described = fileURLToPath(new URL('./fixtures/described-server.mjs', impor
 const spawnDescribed = (node, _args, options) => spawn(node, [described], options);
 
 async function list(t, shortToolTexts, cursor) {
-  const base = await fixture(t);
+  const base = await fixture(t, { cleanup: false });
   const config = shortToolTexts === undefined ? base.config : { ...base.config, shortToolTexts };
   const f = await gatewayFixture(t, { config, spawnImpl: spawnDescribed });
+  // Registered after the gateway's own cleanup: Windows cannot delete its open state files.
+  t.after(() => fs.rm(base.directory, { recursive: true, force: true }));
   f.input.write(JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/list', params: cursor ? { cursor } : {} }) + '\n');
   return (await f.response(5)).result;
 }
