@@ -10,7 +10,8 @@ the newest Desktop Commander. It runs on the PC without any AI.
 4. Shows new, removed and changed tools, and tools that have no short text yet. Short texts are bound to the maker's exact
    words, so an outdated one is never shown.
 5. Stops if the maker's monthly call counter changed and the maker has it set to anything but counting.
-6. Does not switch while an MJobs trial runs. It only looks for the trial's safety guard and never touches it.
+6. Does not switch while an MJobs trial runs. It only looks for the trial's safety guard (any running `guard.ps1` or
+   `watch.py --guard`) and never touches it.
    It also says so if programs are still running through the copies that would restart.
 7. **Asks.** Nothing switches before a Y. T picks a newer test build (alpha or beta) when there is one, B goes back.
 8. Switches in a hidden process of its own, so closing the window does no harm. Then it checks the manager, the version, the
