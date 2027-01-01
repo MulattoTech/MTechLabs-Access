@@ -454,7 +454,7 @@ the 28 engineering tools do not change. Off by default, and it takes effect when
 starts.
 
 Each short text in `lib/short-descriptions.mjs` is bound to the SHA-256 of the upstream text
-it was written from (0.3.1 and 0.3.9 send the same texts). When an upstream update changes a
+it was written from, as 0.3.9 sends it (0.3.1 differs only in `kill_process`). When an upstream update changes a
 text, that tool keeps upstream's words without indentation and the repeated paragraphs, until
 its short text is reviewed. `node measure-tool-texts.mjs LIST.json` compares a saved
 `tools/list` before and after, and names every short text that no longer matches.
