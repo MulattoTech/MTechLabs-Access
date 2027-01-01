@@ -21,7 +21,7 @@ ${PATHS} Only works within allowed directories.`],
   read_multiple_files: ['dd2c489a5011802451ee7ae71a4c86299a49dd01c8a14fbe034b9bbf7c96299b',
     `Read several files in one call, each returned with its path. Text and images (PNG, JPEG, GIF, WebP). One file that fails does not stop the others. ${PATHS} Only works within allowed directories.`],
   write_file: ['d219bc781b5dd1ad094c27a42854bebc2cbe4022b05c3310f8f67843d9159b01',
-    `Write a file (mode "rewrite", the default, replaces it) or add to its end (mode "append"). Long files work in one call; above 50 lines it may add a performance note.
+    `Write a whole file (mode "rewrite", the default) or add to its end (mode "append"). To replace a file that already has content, give the mode: without it the call can be refused. Long files work in one call; above 50 lines it may add a performance note.
 Excel (.xlsx, .xls, .xlsm): content is a JSON 2D array, or {"Sheet": [[...]]}. DOCX: creates a new file, with # headings styled; edit an existing one with edit_block. PDF: use write_pdf.
 ${PATHS} Only works within allowed directories.`],
   write_pdf: ['52e0a0f7f3bd6bfd4e38b5396bbcfc8753eb80a54d1b381d14aadb7fd4262ec2',

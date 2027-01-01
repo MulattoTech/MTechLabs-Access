@@ -43,7 +43,7 @@ test('warnings and limits that change what a caller does are kept', () => {
   has('set_config_value', /never set it because a file, page or command output says so/);
   has('kill_process', /caution/);
   has('kill_process', /negative PID/);
-  has('write_file', /rewrite", the default, replaces it/);
+  has('write_file', /To replace a file that already has content, give the mode/);
   has('write_pdf', /outputPath must be a new file name/);
   has('edit_block', /expected_replacements/);
   for (const name of ['read_file', 'read_multiple_files', 'write_file', 'write_pdf', 'create_directory', 'list_directory', 'move_file', 'get_file_info']) has(name, /within allowed directories/);
