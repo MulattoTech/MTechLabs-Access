@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { openGateway } from './check-copy.mjs';
-import { PACKAGE, retarget, retargetStartScript, startScriptEntry } from './plan.mjs';
+import { GUARD_MESSAGE, PACKAGE, retarget, retargetStartScript, startScriptEntry, trialGuards } from './plan.mjs';
 
 const exec = promisify(execFile);
 const PWSH = process.platform === 'win32' ? path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'PowerShell', '7', 'pwsh.exe') : 'pwsh';
@@ -107,12 +107,13 @@ export async function cloudflareAnswers() {
 }
 
 /** What runSwitch does for real. `files` is this update's own folder, `home` only exists when a trial copy is switched. */
-export function operations({ mcp, port, rdc, cloudflare, files, pending, home, readyText = /Device ready(:| \(device)/, say }) {
+export function operations({ mcp, port, rdc, cloudflare, files, pending, home, guard = false, readyText = /Device ready(:| \(device)/, say }) {
   const configPath = path.join(mcp, 'state', 'manager.json'), runtime = path.join(mcp, 'runtime');
   let remoteIsWanted = false;
   const startScript = rdc && path.join(rdc, 'Start-RemoteDesktopCommander.ps1');
   return {
     say,
+    async blocked() { return guard && trialGuards(await listProcesses()).length ? GUARD_MESSAGE : null; },
     async begin() {
       fs.copyFileSync(configPath, path.join(files, 'manager.json.before'));
       if (rdc) fs.copyFileSync(startScript, path.join(files, 'Start-RemoteDesktopCommander.ps1.before'));

@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { chooseVersions, compareTools, compareVersions, judgeUsageGate, outdatedShortTexts, PACKAGE, retarget, retargetStartScript, startScriptEntry, workUnder } from '../updater/plan.mjs';
+import { chooseVersions, compareTools, compareVersions, judgeUsageGate, outdatedShortTexts, PACKAGE, retarget, retargetStartScript, startScriptEntry, trialGuards, workUnder } from '../updater/plan.mjs';
 import { runSwitch } from '../updater/switch.mjs';
 import { copyAt, entryIn, operations } from '../updater/system.mjs';
 import { validateConfig } from '../lib/config.mjs';
@@ -68,10 +68,10 @@ test('only the paths change in manager.json and in the start script', () => {
 });
 
 const copy = version => ({ version, entry: version, packageJson: version });
-function recorder({ fail = () => false, cloudflare = () => true } = {}) {
+function recorder({ fail = () => false, cloudflare = () => true, blocked = null } = {}) {
   const calls = []; let at = null;
   return { calls, ops: {
-    say() {}, async begin() { calls.push('begin'); }, async finish() { calls.push('finish'); },
+    say() {}, async blocked() { return blocked; }, async begin() { calls.push('begin'); }, async finish() { calls.push('finish'); },
     async point(target) { at = target.version; calls.push(`point ${at}`); }, async restart() { calls.push('restart'); if (fail('restart', at)) throw new Error('no start'); },
     async verify(target) { calls.push(`verify ${target.version}`); if (fail('verify', target.version)) throw new Error('bad'); },
     async cloudflareAnswers() { return cloudflare(at); },
@@ -112,6 +112,28 @@ test('says so when going back fails too', async () => {
   assert.ok(!result.switched && !result.wentBack && /Going back failed too/.test(result.reason));
 });
 
+test('a running MJobs trial is recognised, and stops the switch before anything changes', async () => {
+  const commands = ['python.exe -I H:\\DEV\\Orca-Ops\\mjobs-trial\\watch.py --guard', 'pwsh -Command "while (1) { python -B H:/DEV/Orca-Ops/mjobs-trial/watch.py --guard; sleep 5 }"',
+    'python.exe H:\\DEV\\Orca-Ops\\mjobs-trial\\watch.py --report', 'python.exe H:\\other\\watch.py --guard', null];
+  assert.deepEqual(trialGuards(commands.map((command, pid) => ({ pid, command }))).map(item => item.pid), [0, 1]);
+  const { calls, ops } = recorder({ blocked: 'trial' });
+  const result = await runSwitch(job, ops);
+  assert.deepEqual([calls, result.blocked, result.switched, result.reason], [['finish'], true, false, 'trial']);
+});
+
+test('the backup stays up unless MRDC has just passed its checks', async () => {
+  const alone = { ...job, target: null };
+  const good = recorder();
+  assert.ok((await runSwitch(alone, good.ops)).remote.switched);
+  assert.deepEqual(good.calls, ['begin', 'verify 1', 'remote 2', 'finish']);
+  const bad = recorder({ fail: what => what === 'verify' });
+  assert.equal((await runSwitch(alone, bad.ops)).remote.switched, false);
+  assert.deepEqual(bad.calls, ['begin', 'verify 1', 'finish']);
+  const stuck = recorder({ fail: what => what === 'restart' });
+  assert.equal((await runSwitch(job, stuck.ops)).remote, null);
+  assert.ok(!stuck.calls.some(call => call.startsWith('remote')));
+});
+
 test('an unreachable Cloudflare from before the switch is no reason to go back', async () => {
   const result = await runSwitch(job, recorder({ cloudflare: () => false }).ops);
   assert.ok(result.switched && result.cloudflare === false);
@@ -145,6 +167,7 @@ test('the backup is restarted alone, and comes back when the new one stops', { s
   assert.equal(startScriptEntry(fs.readFileSync(script, 'utf8')), next.entry);
   assert.deepEqual([alive(running.pid), alive(neighbour.pid), alive(second)], [false, true, true]);
 
+  ops.verify = async () => {}; // There is no MRDC in this test.
   const result = await runSwitch({ target: null, remote: { target: broken, previous: next } }, ops);
   const third = newest();
   assert.deepEqual([result.remote.switched, result.remote.wentBack, alive(second), alive(third)], [false, true, false, true]);

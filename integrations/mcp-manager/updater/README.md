@@ -10,10 +10,12 @@ the newest Desktop Commander. It runs on the PC without any AI.
 4. Shows new, removed and changed tools, and tools that have no short text yet. Short texts are bound to the maker's exact
    words, so an outdated one is never shown.
 5. Stops if the maker's monthly call counter changed and the maker has it set to anything but counting.
-6. Says so if programs are still running through the copies that would restart.
+6. Does not switch while an MJobs trial runs. It only looks for the trial's safety guard and never touches it.
+   It also says so if programs are still running through the copies that would restart.
 7. **Asks.** Nothing switches before a Y. T picks a newer test build (alpha or beta) when there is one, B goes back.
 8. Switches in a hidden process of its own, so closing the window does no harm. Then it checks the manager, the version, the
-   tools and the way in through Cloudflare. If one fails, it goes back by itself.
+   tools and the way in through Cloudflare. If one fails, it goes back by itself. MRDC and the backup never restart together:
+   the backup's turn comes only after MRDC has passed its checks, so one way into the PC always stays.
 9. Saves the version, tool list and changes in `installed.json` on a new branch, as a draft pull request.
 
 Old versions stay on disk. Logs and the settings from before each switch are in `H:\MTechLabs\MCP\updates`. If the PC goes

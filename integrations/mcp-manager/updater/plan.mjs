@@ -97,6 +97,10 @@ export function workUnder(processes, roots, { own, ignore = () => false } = {}) 
   return found;
 }
 
+/** The safety guard of an MJobs trial, or the loop that starts it again and again. It may live under MRDC, so a switch could end it. */
+export const trialGuards = processes => processes.filter(item => /mjobs-trial[\\/]+watch\.py\b[^\r\n]*--guard\b/i.test(item.command ?? ''));
+export const GUARD_MESSAGE = 'An MJobs trial is running, and its safety guard could stop with this switch. Nothing was switched. Try again when the trial is over.';
+
 /** manager.json for another copy. Every other setting, shortToolTexts included, stays as it is. */
 export const retarget = (config, copy) => ({ ...config, serverPath: copy.entry, serverPackageJsonPath: copy.packageJson });
 

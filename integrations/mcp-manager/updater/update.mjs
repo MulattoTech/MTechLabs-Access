@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { checkCopy } from './check-copy.mjs';
 import { runSwitch } from './switch.mjs';
-import { chooseVersions, compareTools, compareVersions, isVersion, judgeUsageGate, outdatedShortTexts, startScriptEntry, workUnder } from './plan.mjs';
+import { GUARD_MESSAGE, chooseVersions, compareTools, compareVersions, isVersion, judgeUsageGate, outdatedShortTexts, startScriptEntry, trialGuards, workUnder } from './plan.mjs';
 import { copyAt, download, entryIn, listProcesses, managerIn, npmDocument, operations, readJson, recordOnGitHub, remoteIn, startDetached, usageGateFiles, usageGateMode, writeJson } from './system.mjs';
 import { TEXTS } from '../lib/short-descriptions.mjs';
 
@@ -75,11 +75,12 @@ async function main() {
     const current = copyAt(config.serverPath);
     const remoteNow = set.rdc ? copyAt(startScriptEntry(fs.readFileSync(path.join(set.rdc, 'Start-RemoteDesktopCommander.ps1'), 'utf8')) ?? '') : null;
     fs.mkdirSync(files, { recursive: true });
-    const setup = { mcp: set.mcp, port: set.port, rdc: set.rdc, cloudflare: set.cloudflare, files, pending, ...(set.trial ? { home: path.join(files, 'home') } : {}) };
+    const setup = { mcp: set.mcp, port: set.port, rdc: set.rdc, cloudflare: set.cloudflare, guard: !set.trial, files, pending, ...(set.trial ? { home: path.join(files, 'home') } : {}) };
     if (set.trial) fs.mkdirSync(setup.home);
     say(`MRDC runs Desktop Commander ${current.version}.${remoteNow ? ` Remote Desktop Commander, your backup, runs ${remoteNow.version}.` : ''}`);
 
-    if (fs.existsSync(pending)) {
+    if (setup.guard && !set.check && trialGuards(await listProcesses()).length) return say(`\n${GUARD_MESSAGE}`);
+    if (fs.existsSync(pending) && !set.check) {
       const left = readJson(pending);
       say('\nThe last switch did not finish, so MRDC may be half way. I can put back the settings from before it.');
       if (await ask('Put them back now? This restarts MRDC. Y = yes, N = no: ') !== 'y') return;
@@ -88,6 +89,7 @@ async function main() {
       const remote = set.rdc && fs.existsSync(script) ? copyAt(startScriptEntry(fs.readFileSync(script, 'utf8'))) : null;
       const result = await switchNow(setup, { target: before, previous: before, tools: null, previousTools: null,
         remote: remote && remote.entry !== remoteNow.entry ? { target: remote, previous: remoteNow } : null }, config.nodePath);
+      if (result.blocked) return;
       return say(result.switched ? `\nMRDC is back on ${before.version}. Start this again to update.` : `\nThat failed: ${result.reason}`);
     }
 
@@ -139,6 +141,7 @@ async function main() {
       const processes = await listProcesses(), managers = managerIn(processes, set.mcp), remotes = moveRemote ? remoteIn(processes, remoteNow.entry) : [];
       const busy = workUnder(processes, [...(moveMrdc ? managers : []), ...remotes].map(item => item.pid), { own: process.pid,
         ignore: item => /^node(\.exe)?$/i.test(item.name) && /\\(gateway\.mjs|desktop-commander\\dist\\index\.js)/i.test(item.command) });
+      if (moveMrdc && remoteNow && !remoteIn(processes, remoteNow.entry).length) say('\nRemote Desktop Commander, your backup, is not running. If MRDC fails, you need to be at the PC to fix it.');
       const names = [moveMrdc && 'MRDC', remotes.length && 'Remote Desktop Commander'].filter(Boolean).join(' and ');
       if (busy.length) {
         say(`\nPrograms are still running through ${names}: ${list([...new Set(busy.map(item => item.name))])}. A switch would likely stop them, so it is better to wait.`);
@@ -152,6 +155,7 @@ async function main() {
       const toolNames = after.tools.map(tool => tool.name);
       const result = await switchNow(setup, { target: moveMrdc ? copy : null, previous: current, tools: toolNames, previousTools: before.tools.map(tool => tool.name),
         remote: moveRemote ? { target: copy, previous: remoteNow } : null }, config.nodePath);
+      if (result.blocked) return;
       say('');
       if (result.switched) say(`MRDC is on ${wanted}.${set.cloudflare ? result.cloudflare ? ' Cloudflare reaches it, and your dashboard shows this version and its tools.' : ' I could not reach it through Cloudflare, before or after the switch.' : ''}`);
       else if (moveMrdc) say(result.wentBack ? `MRDC is back on ${current.version}. ${result.reason}` : `MRDC needs a look: ${result.reason}`);
