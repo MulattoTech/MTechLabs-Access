@@ -109,6 +109,7 @@ export async function cloudflareAnswers() {
 /** What runSwitch does for real. `files` is this update's own folder, `home` only exists when a trial copy is switched. */
 export function operations({ mcp, port, rdc, cloudflare, files, pending, home, readyText = /Device ready(:| \(device)/, say }) {
   const configPath = path.join(mcp, 'state', 'manager.json'), runtime = path.join(mcp, 'runtime');
+  let remoteIsWanted = false;
   const startScript = rdc && path.join(rdc, 'Start-RemoteDesktopCommander.ps1');
   return {
     say,
@@ -151,7 +152,9 @@ export function operations({ mcp, port, rdc, cloudflare, files, pending, home, r
       // Only the one started from this script. The account manager runs copies of its own, and those stay.
       const running = remoteIn(processes, startScriptEntry(text));
       writeFile(startScript, retargetStartScript(text, copy.entry));
-      if (!running.length) return;
+      // Once it was running, going back must start it again, also when the new one has already stopped.
+      remoteIsWanted ||= running.length > 0;
+      if (!remoteIsWanted) return;
       for (const item of running) process.kill(item.pid);
       await until(() => !running.some(item => alive(item.pid)), 10000);
       const logs = path.join(rdc, 'Logs'), [out, err] = ['stdout.log', 'stderr.log'].map(name => path.join(logs, name));
