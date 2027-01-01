@@ -66,7 +66,7 @@ async function main() {
   const set = options(process.argv.slice(2));
   if (set.step) return step(set.step);
   const updates = path.join(set.mcp, 'updates'), historyPath = path.join(updates, 'history.json'), pending = path.join(updates, 'pending.json');
-  const files = path.join(updates, new Date().toISOString().replace(/\D/g, '').slice(0, 14));
+  const files = path.join(updates, new Date().toISOString().replace(/\D/g, ''));
   const runtime = path.join(set.mcp, 'runtime'), config = readJson(path.join(set.mcp, 'state', 'manager.json'));
   const prompt = readline.createInterface({ input: process.stdin, output: process.stdout });
   const ask = async text => { if (set.answer) { say(`${text}${set.answer}`); return set.answer; } return (await prompt.question(text)).trim().toLowerCase(); };
@@ -130,7 +130,7 @@ async function main() {
         changes.removed.length && `Tools that go away: ${list(changes.removed)}`,
         changes.options.length && `Tools with other options: ${list(changes.options)}`,
         outdated.length && `No short text yet for: ${list(outdated)}. ${outdated.length === 1 ? 'It uses' : 'They use'} the maker's longer text until someone writes one`,
-        gate.note, compareVersions(wanted, current.version) < 0 && 'This is an older version than the one you have',
+        gate.note, compareVersions(wanted, current.version) < 0 && 'This is older than the version you have',
         published && Date.now() - published < 3 * 86400000 && 'It came out less than 3 days ago',
       ].filter(Boolean);
       say(notes.length ? `\nWhat changes:\n  ${notes.join('\n  ')}` : '\nYour tools stay the same.');
