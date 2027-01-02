@@ -98,7 +98,7 @@ export function workUnder(processes, roots, { own, ignore = () => false } = {}) 
 }
 
 /**
- * The safety guard of an MJobs trial. It may live under MRDC, so a switch could end it. guard.ps1 waits for minutes between
+ * The safety guard of an MJobs trial. It may live under MTerm-CLI, so a switch could end it. guard.ps1 waits for minutes between
  * two short looks (watch.py --guard, without a folder), so the script itself counts, from any folder and however it was started.
  */
 export const trialGuards = processes => processes.filter(item => /(^|[\s"'\\/])(guard\.ps1\b|watch\.py\b[^\r\n]*--guard\b)/i.test(item.command ?? ''));

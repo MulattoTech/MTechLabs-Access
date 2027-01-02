@@ -80,7 +80,7 @@ function recorder({ fail = () => false, cloudflare = () => true, blocked = null 
 }
 const job = { target: copy('2'), previous: copy('1'), tools: [], previousTools: [], remote: { target: copy('2'), previous: copy('0') } };
 
-test('a good switch moves MRDC first and the backup after it', async () => {
+test('a good switch moves MTerm-CLI first and the backup after it', async () => {
   const { calls, ops } = recorder();
   const result = await runSwitch(job, ops);
   assert.deepEqual(calls, ['begin', 'point 2', 'restart', 'verify 2', 'remote 2', 'finish']);
@@ -99,7 +99,7 @@ for (const [name, options] of Object.entries({
   assert.deepEqual(calls.slice(-4), ['point 1', 'restart', 'verify 1', 'finish']);
 });
 
-test('a backup that does not connect goes back by itself, and MRDC stays', async () => {
+test('a backup that does not connect goes back by itself, and MTerm-CLI stays', async () => {
   const { calls, ops } = recorder({ fail: (what, version) => what === 'remote' && version === '2' });
   const result = await runSwitch(job, ops);
   assert.ok(result.switched && !result.remote.switched && result.remote.wentBack);
@@ -127,7 +127,7 @@ test('a running MJobs trial is recognised, and stops the switch before anything 
   assert.deepEqual([calls, result.blocked, result.switched, result.reason], [['finish'], true, false, 'trial']);
 });
 
-test('the backup stays up unless MRDC has just passed its checks', async () => {
+test('the backup stays up unless MTerm-CLI has just passed its checks', async () => {
   const alone = { ...job, target: null };
   const good = recorder();
   assert.ok((await runSwitch(alone, good.ops)).remote.switched);
@@ -173,9 +173,18 @@ test('the backup is restarted alone, and comes back when the new one stops', { s
   assert.equal(startScriptEntry(fs.readFileSync(script, 'utf8')), next.entry);
   assert.deepEqual([alive(running.pid), alive(neighbour.pid), alive(second)], [false, true, true]);
 
-  ops.verify = async () => {}; // There is no MRDC in this test.
+  ops.verify = async () => {}; // There is no MTerm-CLI in this test.
   const result = await runSwitch({ target: null, remote: { target: broken, previous: next } }, ops);
   const third = newest();
   assert.deepEqual([result.remote.switched, result.remote.wentBack, alive(second), alive(third)], [false, true, false, true]);
   assert.equal(startScriptEntry(fs.readFileSync(script, 'utf8')), next.entry);
+});
+
+test('a shortcut made before the rename still starts the updater', async () => {
+  const read = name => fs.readFileSync(new URL('../updater/' + name, import.meta.url), 'utf8').replace(/\r/g, '');
+  assert.match(read('Update MRDC.cmd'), /^call "%~dp0Update MTerm-CLI\.cmd" %\*$/m);
+  assert.match(read('Update MTerm-CLI.cmd'), /^title Update MTerm-CLI$/m);
+  const install = read('Install-Shortcut.ps1');
+  assert.match(install, /'Update MTerm-CLI\.lnk'/);
+  assert.match(install, /Remove-Item [^\n]*'Update MRDC\.lnk'/);
 });

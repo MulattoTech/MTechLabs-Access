@@ -77,20 +77,20 @@ async function main() {
     fs.mkdirSync(files, { recursive: true });
     const setup = { mcp: set.mcp, port: set.port, rdc: set.rdc, cloudflare: set.cloudflare, guard: !set.trial, files, pending, ...(set.trial ? { home: path.join(files, 'home') } : {}) };
     if (set.trial) fs.mkdirSync(setup.home);
-    say(`MRDC runs Desktop Commander ${current.version}.${remoteNow ? ` Remote Desktop Commander, your backup, runs ${remoteNow.version}.` : ''}`);
+    say(`MTerm-CLI runs Desktop Commander ${current.version}.${remoteNow ? ` Remote Desktop Commander, your backup, runs ${remoteNow.version}.` : ''}`);
 
     if (setup.guard && !set.check && trialGuards(await listProcesses()).length) return say(`\n${GUARD_MESSAGE}`);
     if (fs.existsSync(pending) && !set.check) {
       const left = readJson(pending);
-      say('\nThe last switch did not finish, so MRDC may be half way. I can put back the settings from before it.');
-      if (await ask('Put them back now? This restarts MRDC. Y = yes, N = no: ') !== 'y') return;
+      say('\nThe last switch did not finish, so MTerm-CLI may be half way. I can put back the settings from before it.');
+      if (await ask('Put them back now? This restarts MTerm-CLI. Y = yes, N = no: ') !== 'y') return;
       const before = copyAt(readJson(path.join(left.files, 'manager.json.before')).serverPath);
       const script = path.join(left.files, 'Start-RemoteDesktopCommander.ps1.before');
       const remote = set.rdc && fs.existsSync(script) ? copyAt(startScriptEntry(fs.readFileSync(script, 'utf8'))) : null;
       const result = await switchNow(setup, { target: before, previous: before, tools: null, previousTools: null,
         remote: remote && remote.entry !== remoteNow.entry ? { target: remote, previous: remoteNow } : null }, config.nodePath);
       if (result.blocked) return;
-      return say(result.switched ? `\nMRDC is back on ${before.version}. Start this again to update.` : `\nThat failed: ${result.reason}`);
+      return say(result.switched ? `\nMTerm-CLI is back on ${before.version}. Start this again to update.` : `\nThat failed: ${result.reason}`);
     }
 
     const document = await npmDocument(), { release, test } = chooseVersions(document);
@@ -100,10 +100,10 @@ async function main() {
     for (;;) {
       if (!document.versions[wanted]) throw new Error(`npm has no version ${wanted}.`);
       const published = document.time?.[wanted] ? new Date(document.time[wanted]) : null;
-      const moveMrdc = wanted !== current.version, moveRemote = Boolean(remoteNow) && remoteNow.version !== wanted;
+      const moveManaged = wanted !== current.version, moveRemote = Boolean(remoteNow) && remoteNow.version !== wanted;
       const offers = [test && wanted !== test ? `T = try the test build ${test}` : null, earlier && earlier.version !== current.version && wanted !== earlier.version ? `B = go back to ${earlier.version}` : null].filter(Boolean);
       const other = answer => { if (answer === 't' && test && wanted !== test) return test; if (answer === 'b' && earlier) return earlier.version; return null; };
-      if (!moveMrdc && !moveRemote) {
+      if (!moveManaged && !moveRemote) {
         say(`\nYou already have ${wanted === release ? 'the newest release' : 'that version'}, so there is nothing to do.`);
         if (set.check || !offers.length) return;
         const next = other(await ask(`${offers.join(', ')}, Enter = close: `));
@@ -139,10 +139,10 @@ async function main() {
       if (set.check) return say('\nI only checked, so nothing was switched.');
 
       const processes = await listProcesses(), managers = managerIn(processes, set.mcp), remotes = moveRemote ? remoteIn(processes, remoteNow.entry) : [];
-      const busy = workUnder(processes, [...(moveMrdc ? managers : []), ...remotes].map(item => item.pid), { own: process.pid,
+      const busy = workUnder(processes, [...(moveManaged ? managers : []), ...remotes].map(item => item.pid), { own: process.pid,
         ignore: item => /^node(\.exe)?$/i.test(item.name) && /\\(gateway\.mjs|desktop-commander\\dist\\index\.js)/i.test(item.command) });
-      if (moveMrdc && remoteNow && !remoteIn(processes, remoteNow.entry).length) say('\nRemote Desktop Commander, your backup, is not running. If MRDC fails, you need to be at the PC to fix it.');
-      const names = [moveMrdc && 'MRDC', remotes.length && 'Remote Desktop Commander'].filter(Boolean).join(' and ');
+      if (moveManaged && remoteNow && !remoteIn(processes, remoteNow.entry).length) say('\nRemote Desktop Commander, your backup, is not running. If MTerm-CLI fails, you need to be at the PC to fix it.');
+      const names = [moveManaged && 'MTerm-CLI', remotes.length && 'Remote Desktop Commander'].filter(Boolean).join(' and ');
       if (busy.length) {
         say(`\nPrograms are still running through ${names}: ${list([...new Set(busy.map(item => item.name))])}. A switch would likely stop them, so it is better to wait.`);
         if (await ask('Type ANYWAY to go on, or press Enter to close: ') !== 'anyway') return say('Nothing was switched.');
@@ -153,12 +153,12 @@ async function main() {
       if (answer !== 'y') return say('Nothing was switched. The download stays, so next time is quicker.');
 
       const toolNames = after.tools.map(tool => tool.name);
-      const result = await switchNow(setup, { target: moveMrdc ? copy : null, previous: current, tools: toolNames, previousTools: before.tools.map(tool => tool.name),
+      const result = await switchNow(setup, { target: moveManaged ? copy : null, previous: current, tools: toolNames, previousTools: before.tools.map(tool => tool.name),
         remote: moveRemote ? { target: copy, previous: remoteNow } : null }, config.nodePath);
       if (result.blocked) return;
       say('');
-      if (result.switched) say(`MRDC is on ${wanted}.${set.cloudflare ? result.cloudflare ? ' Cloudflare reaches it, and your dashboard shows this version and its tools.' : ' I could not reach it through Cloudflare, before or after the switch.' : ''}`);
-      else if (moveMrdc) say(result.wentBack ? `MRDC is back on ${current.version}. ${result.reason}` : `MRDC needs a look: ${result.reason}`);
+      if (result.switched) say(`MTerm-CLI is on ${wanted}.${set.cloudflare ? result.cloudflare ? ' Cloudflare reaches it, and your dashboard shows this version and its tools.' : ' I could not reach it through Cloudflare, before or after the switch.' : ''}`);
+      else if (moveManaged) say(result.wentBack ? `MTerm-CLI is back on ${current.version}. ${result.reason}` : `MTerm-CLI needs a look: ${result.reason}`);
       if (result.remote) say(result.remote.switched ? `Remote Desktop Commander is on ${wanted}.` : `Remote Desktop Commander ${result.remote.wentBack ? `is back on ${remoteNow.version}` : 'needs a look'}: ${result.remote.reason}`);
       if (!result.switched && !result.remote?.switched) return;
       if (result.switched) {
@@ -168,13 +168,13 @@ async function main() {
       if (!set.github) return;
       const record = {
         schemaVersion: 1,
-        desktopCommander: { version: wanted, previous: moveMrdc ? current.version : earlier?.version ?? null, switchedAt: new Date().toISOString(), integrity: document.versions[wanted].dist?.integrity ?? null },
+        desktopCommander: { version: wanted, previous: moveManaged ? current.version : earlier?.version ?? null, switchedAt: new Date().toISOString(), integrity: document.versions[wanted].dist?.integrity ?? null },
         remoteDesktopCommander: { version: result.remote?.switched ? wanted : remoteNow?.version ?? null },
         changes, shortTexts: { total: Object.keys(TEXTS).length, outdated }, tools: toolNames.sort(),
       };
       try {
         const link = await recordOnGitHub({ repo: path.resolve(here, '../../..'), recordPath: RECORD, record, work: files, title: `Desktop Commander ${wanted} is installed`,
-          body: `Before: the record said ${moveMrdc ? current.version : wanted} for MRDC${remoteNow ? ` and ${remoteNow.version} for Remote Desktop Commander` : ''}.\n\nAfter: MRDC runs ${wanted}${remoteNow ? ` and Remote Desktop Commander runs ${record.remoteDesktopCommander.version}` : ''}, with ${toolNames.length} tools. The record below lists them and what changed.\n\nHow: written by the updater after its checks passed. Release notes: https://github.com/wonderwhy-er/DesktopCommanderMCP/releases` });
+          body: `Before: the record said ${moveManaged ? current.version : wanted} for MTerm-CLI${remoteNow ? ` and ${remoteNow.version} for Remote Desktop Commander` : ''}.\n\nAfter: MTerm-CLI runs ${wanted}${remoteNow ? ` and Remote Desktop Commander runs ${record.remoteDesktopCommander.version}` : ''}, with ${toolNames.length} tools. The record below lists them and what changed.\n\nHow: written by the updater after its checks passed. Release notes: https://github.com/wonderwhy-er/DesktopCommanderMCP/releases` });
         say(`Saved on GitHub as a draft: ${link}`);
       } catch { writeJson(path.join(files, 'installed.json'), record); say(`I could not save it on GitHub. The record is in ${files}`); }
       return;
