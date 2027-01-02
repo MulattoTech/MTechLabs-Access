@@ -62,17 +62,50 @@ function toolList(status){
   const items=[...(list?.tools||[]),...[...used.keys()].filter(name=>!listed.has(name)).map(name=>({name,unlisted:true}))];
   if(!items.length)return head;
   const rows=items.map(item=>{
-    const use=used.get(item.name);
-    const count=!usage?'Unknown':use?use.calls+', last '+time(use.lastUsedAt):'0';
-    return `<tr><td><code>${esc(item.name)}</code></td><td>${esc(count)}</td><td>${item.unlisted?'Not in the current list':esc(item.description)}</td><td>${item.unlisted?'—':esc(source(item))}</td><td>${item.unlisted?'—':esc(readOnlyLabel(item))}</td></tr>`;
+    const use=used.get(item.name),calls=use?use.calls:0;
+    const from=item.unlisted?'':source(item),access=item.unlisted?'':readOnlyLabel(item);
+    const count=!usage?'Unknown':String(calls);
+    return `<tr data-source="${esc(from)}" data-calls="${esc(calls)}" data-text="${esc((item.name+' '+(item.description||'')).toLowerCase())}">`+
+      `<td class="mcp-tool"><code>${esc(item.name)}</code><span class="small">${item.unlisted?'Not in the current list':esc(item.description)}</span></td>`+
+      `<td><span class="mcp-chip">${from?esc(from):'—'}</span></td>`+
+      `<td><span class="mcp-chip" data-access="${item.readOnly===true?'read':'write'}">${access?esc(access):'—'}</span></td>`+
+      `<td class="mcp-calls"><strong>${esc(count)}</strong>${use?`<span class="small">${esc(time(use.lastUsedAt))}</span>`:''}</td></tr>`;
   }).join('');
-  return head+`<div class="table-wrap"><table><thead><tr><th>Tool</th><th>Calls</th><th>What it does</th><th>From</th><th>Read-only</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return head+`<div class="table-wrap"><table class="mcp-tool-table"><thead><tr><th>Tool</th><th>From</th><th>Read-only</th><th class="mcp-calls">Calls</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+// Search and filters stay outside the redrawn area, so typing survives a refresh.
+function filterTools(){
+  const words=$('#mcp-tool-search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const from=$('#mcp-tool-source').value,usedOnly=$('#mcp-tool-used').checked;
+  let shown=0,all=0;
+  document.querySelectorAll('#mcp-tools tbody tr').forEach(row=>{
+    const match=words.every(word=>row.dataset.text.includes(word))&&(!from||row.dataset.source===from)&&(!usedOnly||Number(row.dataset.calls)>0);
+    row.hidden=!match;all+=1;if(match)shown+=1;
+  });
+  $('#mcp-tool-shown').textContent=all?`${shown} of ${all} shown`:'';
+}
+function fillSources(status){
+  const select=$('#mcp-tool-source'),chosen=select.value;
+  const names=[...new Set((status?.remoteMcp?.toolList?.tools||[]).map(item=>toolSources[item.source]||item.source))].sort();
+  const options='<option value="">All sources</option>'+names.map(name=>`<option value="${esc(name)}">${esc(name)}</option>`).join('');
+  if(select.innerHTML!==options){select.innerHTML=options;select.value=names.includes(chosen)?chosen:'';}
+}
+function renderSummary(status){
+  const list=status?.remoteMcp?.toolList,usage=status?.coordinator?.usage,policy=status?.policy;
+  const calls=usage?.tools?usage.tools.reduce((sum,item)=>sum+(item.calls||0),0):null;
+  const tile=(label,value,tone)=>`<article data-tone="${tone}"><span class="small muted">${esc(label)}</span><strong>${esc(value)}</strong></article>`;
+  $('#mcp-summary').innerHTML=tile('Manager',status?'Online':'Offline',status?'good':'bad')+
+    tile('Tools',Number.isInteger(list?.total)?list.total:'—','')+
+    tile('Tool calls',calls===null?'—':calls,'')+
+    tile('Access',!policy?'—':!policy.enabled?'Paused':policy.readOnly?'Read-only':'Read and write',!policy?'':!policy.enabled?'bad':policy.readOnly?'good':'warn');
 }
 // Only changed content is written, so a quiet gateway does not disturb scrolling or a text selection.
 let shownTools='';
 function renderTools(status){
   const html=toolList(status),total=status?.remoteMcp?.toolList?.total;
+  fillSources(status);renderSummary(status);
   if(html!==shownTools){$('#mcp-tools').innerHTML=html;shownTools=html;}
+  filterTools();
   $('#mcp-tool-total').textContent=Number.isInteger(total)?total+' tools now':'Not read yet';
   $('#mcp-tools-updated').textContent=status?'Updated '+new Date().toLocaleTimeString():'Not connected';
 }
@@ -196,6 +229,26 @@ function render(){
 }
 async function refresh(){if(busy)return;busy=true;$('#mcp-refresh').disabled=true;try{snapshot=await api('/status');csrf=snapshot.csrf;if(!snapshot.connected)notice(snapshot.configured?'Local manager is unavailable. Policy state could not be verified; check its PC service and private route before retrying.':'Private manager connection is not configured. Status is unavailable and controls are disabled.',true,'connection');else if(noticeKind==='connection'){$('#mcp-notice').classList.add('hidden');noticeKind=null;}}catch(error){snapshot=null;csrf=null;notice(error.message,true,'connection');}finally{busy=false;$('#mcp-refresh').disabled=false;render();}}
 $('#mcp-refresh').addEventListener('click',()=>refresh());
+$('#mcp-tool-search').addEventListener('input',filterTools);
+$('#mcp-tool-source').addEventListener('change',filterTools);
+$('#mcp-tool-used').addEventListener('change',filterTools);
+function showTab(name){
+  document.querySelectorAll('[data-mcp-tab]').forEach(button=>{
+    const on=button.dataset.mcpTab===name;
+    button.setAttribute('aria-selected',String(on));
+    $('#mcp-view-'+button.dataset.mcpTab).hidden=!on;
+  });
+}
+document.querySelectorAll('[data-mcp-tab]').forEach(button=>button.addEventListener('click',()=>{showTab(button.dataset.mcpTab);history.replaceState(null,'','#'+button.dataset.mcpTab);}));
+// A link or address may name a tab or anything inside one.
+function openHash(){
+  const id=location.hash.slice(1),target=id?document.getElementById('mcp-view-'+id)||document.getElementById(id):null;
+  const view=target?.closest('.mcp-view');
+  showTab(view?view.id.slice('mcp-view-'.length):'tools');
+  if(view&&target!==view)target.scrollIntoView();
+}
+window.addEventListener('hashchange',openHash);
+openHash();
 $('#mcp-copy-endpoint').addEventListener('click',async()=>{const input=$('#mcp-endpoint');try{await navigator.clipboard.writeText(input.value);notice('Endpoint URL copied. Complete OAuth owner sign-in separately in each AI client.');}catch{input.focus();input.select();notice('Select and copy the endpoint URL, then complete owner sign-in separately in each AI client.');}});
 $('#mcp-policy').addEventListener('change',markPolicyDirty);
 $('#mcp-inflight').addEventListener('input',()=>{updateConcurrencyPreview();markPolicyDirty();});
