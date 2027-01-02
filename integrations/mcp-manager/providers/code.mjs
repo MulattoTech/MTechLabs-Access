@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { runCommand } from '../lib/command-runner.mjs';
 
 // A repository can name programs for git to run. These settings travel in the environment, so they reach every
@@ -11,13 +12,20 @@ const LOCKED = [
   ['core.hooksPath', '/dev/null'],
   ['submodule.recurse', 'false'],
   ['protocol.allow', 'never'],
+  ['core.unsetenvvars', ''], // Git for Windows would otherwise drop these settings for the programs it starts.
+  ['diff.autoRefreshIndex', 'false'], // A read does not write the index.
+  ['core.protectNTFS', 'true'],
+  ['core.protectHFS', 'true'],
 ];
+// Settings that run a program and cannot be switched off one by one, so the repository is refused.
+const REFUSED = /^(hook\.|lfs\.extension\.|lfs\.customtransfer\.|lfs\.(.*\.)?standalonetransferagent$)/i;
+const refused = () => new Error('repository_config_not_allowed');
 // A diff names no external program and does not start git inside a submodule, which has settings of its own.
 // These are flags because diff.external and .gitmodules would outrank a setting.
-const DIFF = ['diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all'];
+const DIFF = ['diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty'];
 
 function gitEnvironment(extra = []) {
-  const env = { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' };
+  const env = { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_LFS_SKIP_SMUDGE: '1', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' };
   const settings = [...LOCKED, ...extra];
   settings.forEach(([key, value], index) => { env['GIT_CONFIG_KEY_' + index] = key; env['GIT_CONFIG_VALUE_' + index] = value; });
   env.GIT_CONFIG_COUNT = String(settings.length);
@@ -29,19 +37,51 @@ function runGit(repo, args, env, options = {}) {
   return runCommand('git', ['-C', repo, ...args], { timeoutMs: 15000, maxOutput: 24000, ...options, env });
 }
 
+/** Git's answer as bytes decoded once and strictly: a name read wrongly would be overridden wrongly. */
+function readConfig(args) {
+  return new Promise((resolve, reject) => {
+    execFile('git', args, { timeout: 10000, windowsHide: true, encoding: 'buffer', maxBuffer: 1 << 20, env: gitEnvironment() },
+      (error, stdout) => {
+        if (error && !(error.code === 1 && !stdout.length)) return reject(new Error('git_config_unreadable'));
+        try { resolve(new TextDecoder('utf-8', { fatal: true }).decode(stdout).split('\0')); }
+        catch { reject(refused()); }
+      });
+  });
+}
+
+// An include of a network path is opened by any git command, and opening it offers the user's sign-in to that host.
+// So the repository's own files are read alone first, without following anything.
+async function refuseNetworkIncludes(repo) {
+  let gitDirectory = path.join(repo, '.git');
+  const pointer = await fs.readFile(gitDirectory, 'utf8').catch(() => null);
+  if (pointer !== null) gitDirectory = path.resolve(repo, pointer.replace(/^gitdir:\s*/, '').trim());
+  if (/^[\\/]{2}/.test(gitDirectory)) throw refused();
+  const common = await fs.readFile(path.join(gitDirectory, 'commondir'), 'utf8').catch(() => null);
+  const commonDirectory = common === null ? gitDirectory : path.resolve(gitDirectory, common.trim());
+  if (/^[\\/]{2}/.test(commonDirectory)) throw refused();
+  for (const file of [path.join(commonDirectory, 'config'), path.join(gitDirectory, 'config.worktree')]) {
+    if (!await fs.stat(file).catch(() => null)) continue;
+    const entries = await readConfig(['config', '--file', file, '--no-includes', '-z', '--list']);
+    for (const entry of entries) {
+      const [key, ...value] = entry.split('\n');
+      if (/^include(if)?\..*path$/i.test(key) && /^[\\/]{2}/.test(value.join('\n'))) throw refused();
+    }
+  }
+}
+
 // A filter is a program git runs on a file's content. One defined by the repository is replaced with what the
 // computer's owner set up under the same name (Git LFS, for one), or with nothing.
 async function filterOverrides(repo) {
-  const result = await runGit(repo, ['config', '--show-scope', '-z', '--get-regexp', '^filter\\.'],
-    gitEnvironment(), { maxOutput: 100000 });
-  if (result.code === 1 && !result.output) return []; // No filter is defined anywhere.
-  if (!result.ok || result.truncated) throw new Error('git_config_unreadable');
-  const fields = result.output.split('\0');
+  const fields = await readConfig(['-C', repo, 'config', '--show-scope', '-z', '--list']);
   const owner = new Map(), planted = new Set();
   for (let index = 0; index + 1 < fields.length; index += 2) {
     const scope = fields[index], [key, ...value] = fields[index + 1].split('\n');
-    if (scope === 'system' || scope === 'global') owner.set(key, value.join('\n'));
-    else if (scope !== 'command') planted.add(key);
+    if (scope === 'system' || scope === 'global') {
+      if (key.startsWith('filter.')) owner.set(key, value.join('\n'));
+    } else if (scope !== 'command') {
+      if (REFUSED.test(key)) throw refused();
+      if (key.startsWith('filter.')) planted.add(key);
+    }
   }
   const names = new Set([...planted].map(key => key.slice('filter.'.length, key.lastIndexOf('.'))));
   return [...names].flatMap(name => [['clean', ''], ['smudge', ''], ['process', ''], ['required', 'false']]
@@ -53,6 +93,7 @@ async function filterOverrides(repo) {
 
 // Returns the only way the tools below run git on this folder.
 async function openRepository(repo) {
+  await refuseNetworkIncludes(repo);
   const result = await runGit(repo, ['rev-parse', '--show-toplevel'], gitEnvironment(), { maxOutput: 1000 });
   if (!result.ok) throw new Error('not_a_git_repository');
   if (path.resolve(result.output.trim()).toLowerCase() !== path.resolve(repo).toLowerCase()) {
@@ -75,7 +116,7 @@ async function repoInspect(repo, git) {
   const [branch, head, status, files, manifestRaw] = await Promise.all([
     git(['branch', '--show-current'], { maxOutput: 200 }),
     git(['rev-parse', 'HEAD'], { maxOutput: 100 }),
-    git(['status', '--short', '-uno', '--ignore-submodules=all'], { maxOutput: 14000 }),
+    git(['status', '--short', '-uno', '--ignore-submodules=dirty'], { maxOutput: 14000 }),
     fs.readdir(repo).then(entries => entries.slice(0, 100)).catch(() => []),
     fs.readFile(path.join(repo, 'package.json'), 'utf8').catch(() => null),
   ]);
@@ -89,7 +130,7 @@ async function repoInspect(repo, git) {
     } catch { /* repositories without valid JSON package.json are normal */ }
   }
   return { branch: branch.output.trim(), head: head.output.trim(),
-    clean: status.ok && !status.output.trim(), modifiedFiles: status.output.split(/\r?\n/).filter(Boolean).slice(0, 200),
+    clean: status.ok && !status.output.trim(), modifiedFiles: status.ok ? status.output.split(/\r?\n/).filter(Boolean).slice(0, 200) : [],
     statusTruncated: status.truncated, manifests: files.filter(f =>
       /^(AGENTS\.md|package\.json|pyproject\.toml|go\.mod|Cargo\.toml|.*\.sln|wrangler\.jsonc|requirements\.txt)$/i.test(f)), scripts };
 }
@@ -169,12 +210,30 @@ async function runTest(repo, git, args = {}, signal) {
     warning: result.timedOut ? 'The command timed out; descendant processes may require separate inspection.' : undefined };
 }
 
-async function checkedPatch(git, args) {
+/** Git writes through a junction that stands where a folder was, so each target's real folder is checked. */
+async function checkTargets(repo, git, patch) {
+  const listed = await git(['apply', '--numstat', '-z', '-'], { stdin: patch, maxOutput: 100000 });
+  if (!listed.ok) return; // The check that follows reports why the patch is not usable.
+  const root = await fs.realpath(repo);
+  for (const entry of listed.output.split('\0').filter(Boolean)) {
+    const file = entry.split('\t').slice(2).join('\t');
+    if (!file) continue;
+    let folder = path.resolve(root, file), real;
+    while (!(real = await fs.realpath(folder).catch(() => null))) folder = path.dirname(folder);
+    const difference = path.relative(root, real);
+    if (difference === '..' || difference.startsWith('..' + path.sep) || path.isAbsolute(difference)) {
+      throw new Error('patch_target_outside_repository');
+    }
+  }
+}
+
+async function checkedPatch(repo, git, args) {
   if (typeof args.patch !== 'string' || args.patch.length < 10 || args.patch.length > 20000 ||
       typeof args.expectedHead !== 'string' || !/^[a-f0-9]{40}$/.test(args.expectedHead) ||
       typeof args.apply !== 'boolean') throw new Error('invalid_patch_request');
   const head = await git(['rev-parse', 'HEAD'], { maxOutput: 100 });
   if (!head.ok || head.output.trim() !== args.expectedHead) throw new Error('head_changed_reinspect_before_editing');
+  await checkTargets(repo, git, args.patch);
   const check = await git(['apply', '--check', '-'], { stdin: args.patch, maxOutput: 5000 });
   if (!check.ok) return { applied: false, check: summary(check) };
   if (!args.apply) return { applied: false, check: summary(check), dryRun: true };
@@ -197,9 +256,14 @@ async function createWorktree(repo, git, args, config) {
   const limits = { timeoutMs: 30000, maxOutput: 4000 };
   let result = await git(['worktree', 'add', '--no-checkout', '-b', branch, destination, 'HEAD'], limits);
   if (result.ok) {
-    result = await (await hardenedGit(destination))(['reset', '--hard', '--quiet'], limits);
-    // Leave no half-made checkout behind, so the same name can be tried again.
-    if (!result.ok) await git(['worktree', 'remove', '--force', destination], limits);
+    // Leave no half-made checkout or branch behind, so the same name can be tried again.
+    const undo = async () => {
+      await git(['worktree', 'remove', '--force', destination], limits);
+      await git(['branch', '-D', branch], limits);
+    };
+    result = await hardenedGit(destination).then(inside => inside(['reset', '--hard', '--quiet'], limits))
+      .catch(async error => { await undo(); throw error; });
+    if (!result.ok) await undo();
   }
   return { created: result.ok, branch, destination: result.ok ? destination : null, ...summary(result),
     note: 'New worktrees use a separate branch; the original repository was not switched.' };
@@ -214,7 +278,7 @@ export async function codeOperation(name, args, repo, config, signal) {
     case 'mterm_code_symbols': return searchCode(git, args, true);
     case 'mterm_code_references': return searchCode(git, args, false);
     case 'mterm_test_run': return runTest(repo, git, args, signal);
-    case 'mterm_patch_apply_checked': return checkedPatch(git, args);
+    case 'mterm_patch_apply_checked': return checkedPatch(repo, git, args);
     case 'mterm_git_worktree_create': return createWorktree(repo, git, args, config);
     default: throw new Error('unknown_code_operation');
   }
