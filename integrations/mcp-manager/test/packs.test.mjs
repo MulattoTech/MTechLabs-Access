@@ -300,3 +300,27 @@ test('a submodule, an external diff and a program committed to the checkout star
   assert.ok(!impact.isError, textOf(impact));
   assert.ok(!read.isError, textOf(read));
 });
+
+test('configured hooks, unreadable filter names, dropped settings and network includes get nothing run', async t => {
+  const { allowed, work, base } = await checkouts(t);
+  const { mark, command } = await trap(base, 'late');
+  const file = path.join(work, '.git', 'config'), clean = await fs.readFile(file);
+  const config = settings([allowed]);
+  const both = async () => [
+    await executePackTool(config, 'code_read', { dir: work, want: ['total'] }),
+    await executePackTool(config, 'mterm_find_tool', { tool: 'code_impact', args: { dir: work, base: 'HEAD' } }),
+  ];
+  await exec('git', ['-C', work, 'add', 'core.py', '.gitignore']);
+  await exec('git', ['-C', work, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'one']);
+  await fs.writeFile(path.join(work, '.git', 'info', 'attributes'), Buffer.from('*.py filter=x\xff\n', 'latin1'));
+  for (const extra of [
+    Buffer.from(`[filter "x\xff"]\n\tclean = "${command.replaceAll("'", "'")}"\n`, 'latin1'),
+    `[hook "h"]\n\tevent = post-index-change\n\tcommand = "${command}"\n`,
+    '[include]\n\tpath = //host.invalid/share/x\n',
+  ]) {
+    await fs.writeFile(file, Buffer.concat([clean, Buffer.from(extra)]));
+    await fs.utimes(path.join(work, 'core.py'), new Date(), new Date(Date.now() + 5000));
+    for (const result of await both()) assert.equal(result.isError, true, String(extra));
+    assert.equal(await exists(mark), false, String(extra));
+  }
+});

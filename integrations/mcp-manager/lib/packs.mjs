@@ -99,6 +99,7 @@ const LOCKED = [
   ['diff.autoRefreshIndex', 'false'], // A lookup does not write the index.
   ['diff.ignoreSubmodules', 'all'], // Nor does it start git inside submodules, which have settings of their own.
   ['protocol.allow', 'never'],
+  ['core.unsetenvvars', ''], // Git for Windows would otherwise drop these settings for the programs it starts.
 ];
 function gitEnvironment(filters = []) {
   const env = { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' };
@@ -110,10 +111,41 @@ function gitEnvironment(filters = []) {
   return env;
 }
 
+// The answer is decoded once and strictly: a name read wrongly would be overridden wrongly.
 const git = (args) => new Promise((resolve, reject) => {
-  execFile('git', args, { timeout: 10000, windowsHide: true, encoding: 'utf8', env: gitEnvironment() },
-    (error, stdout) => error ? reject(error) : resolve(stdout));
+  execFile('git', args, { timeout: 10000, windowsHide: true, encoding: 'buffer', env: gitEnvironment() }, (error, stdout) => {
+    if (error) return reject(error);
+    try { resolve(new TextDecoder('utf-8', { fatal: true }).decode(stdout)); }
+    catch { reject(refusedSettings()); }
+  });
 });
+const refusedSettings = () => new Refused('This checkout has git settings the packs will not work with.');
+const network = folder => /^[\\/]{2}/.test(folder);
+
+// Any git command opens an included file, and opening a network path offers the user's sign-in to that host. So the
+// checkout's own settings are read alone first, without following anything.
+async function refuseNetworkIncludes(folder) {
+  let at = folder, pointer = null;
+  while (!await fs.stat(path.join(at, '.git')).catch(() => null)) {
+    if (path.dirname(at) === at) return;
+    at = path.dirname(at);
+  }
+  let directory = path.join(at, '.git');
+  pointer = await fs.readFile(directory, 'utf8').catch(() => null);
+  if (pointer !== null) directory = path.resolve(at, pointer.replace(/^gitdir:\s*/, '').trim());
+  if (network(directory)) throw refusedSettings();
+  const common = await fs.readFile(path.join(directory, 'commondir'), 'utf8').catch(() => null);
+  const shared = common === null ? directory : path.resolve(directory, common.trim());
+  if (network(shared)) throw refusedSettings();
+  for (const file of [path.join(shared, 'config'), path.join(directory, 'config.worktree')]) {
+    if (!await fs.stat(file).catch(() => null)) continue;
+    const entries = (await git(['config', '--file', file, '--no-includes', '-z', '--list'])).split('\0');
+    for (const entry of entries) {
+      const [key, ...value] = entry.split('\n');
+      if (/^include(if)?\..*path$/i.test(key) && network(value.join('\n'))) throw refusedSettings();
+    }
+  }
+}
 
 /**
  * The folder and the whole checkout around it must be inside a listed folder. A path is compared as text before
@@ -121,7 +153,6 @@ const git = (args) => new Promise((resolve, reject) => {
  */
 async function checkDirectory(roots, dir) {
   const refused = () => new Refused(`dir must be an absolute path to a checkout under ${clip(roots, 300)}.`);
-  const network = folder => /^[\\/]{2}/.test(folder);
   const resolved = (await Promise.all(roots.map(root => fs.realpath(root).catch(() => null)))).filter(Boolean);
   const listed = [...roots.map(root => path.resolve(root)), ...resolved];
   const realInside = async folder => {
@@ -131,13 +162,21 @@ async function checkDirectory(roots, dir) {
     return real;
   };
   const real = await realInside(dir);
+  await refuseNetworkIncludes(real);
   let top;
   try { top = (await git(['-C', real, 'rev-parse', '--show-toplevel'])).trim(); }
-  catch { throw new Refused('dir is not inside a git checkout.'); }
+  catch (error) { throw error instanceof Refused ? error : new Refused('dir is not inside a git checkout.'); }
   const checkout = await realInside(path.resolve(top));
   // Reading the settings starts nothing. A filter is a program git runs on a file's content, so each is blanked.
-  const keys = await git(['-C', checkout, 'config', '--name-only', '-z', '--get-regexp', '^filter\\.']).catch(() => '');
-  const filters = [...new Set(keys.split('\0').filter(Boolean).map(key => key.slice('filter.'.length, key.lastIndexOf('.'))))];
+  const fields = (await git(['-C', checkout, 'config', '--show-scope', '--name-only', '-z', '--list'])).split('\0');
+  const keys = [];
+  for (let index = 0; index + 1 < fields.length; index += 2) {
+    const scope = fields[index], key = fields[index + 1];
+    // A hook named in the checkout's settings cannot be switched off like a hook file.
+    if (scope !== 'system' && scope !== 'global' && scope !== 'command' && key.startsWith('hook.')) throw refusedSettings();
+    if (key.startsWith('filter.')) keys.push(key);
+  }
+  const filters = [...new Set(keys.map(key => key.slice('filter.'.length, key.lastIndexOf('.'))))];
   return { dir: real, filters };
 }
 
