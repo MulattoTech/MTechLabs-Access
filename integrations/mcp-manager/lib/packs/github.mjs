@@ -10,6 +10,9 @@ export async function graphql(query, variables) {
   if (!body.data) throw new PackError('GitHub returned no data.');
   return body.data;
 }
+/** A link can lead to another repository, which the owner may not have listed. */
+export const sameRepository = (nodes, repo) =>
+  nodes.filter((n) => n.repository?.nameWithOwner?.toLowerCase() === repo.toLowerCase());
 export const split = (repo) => {
   const [owner, name] = repoName(repo).split('/');
   return { owner, name };

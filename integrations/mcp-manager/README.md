@@ -477,7 +477,10 @@ Off unless `manager.json` has this, with every folder and repository named. Rest
 - `code_read` opens only a git checkout that lies inside `roots`, and in it only files git lists: nothing
   ignored (`.env`, keys), nothing under `.git`, nothing a link or junction leads outside.
 - The GitHub tools use the `gh` sign-in of the PC's user and are reachable over the web address. They accept
-  only `repos`. A pull request's linked issues can be in another repository and are still shown.
+  only `repos`. Linked issues and pull requests from other repositories are left out.
+- Git is started with settings that a checkout cannot override: a committed folder that looks like a repository
+  is refused, and no hook, filter or fsmonitor program runs. The index is not written and submodules are not
+  inspected. A call that runs out of time is ended with everything it started.
 - The limits cover the packs only. Desktop Commander's own tools reach what they reached before.
 - Each call runs one short-lived Node worker from `lib/packs`, copied from MTerm-CLI 5f1998d.
 

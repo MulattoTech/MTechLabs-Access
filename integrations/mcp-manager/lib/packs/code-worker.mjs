@@ -30,7 +30,9 @@ async function real(top, file) {
   return full;
 }
 let listedByGit;
-const fold = (file) => (process.platform === 'win32' ? file.toLowerCase() : file);
+// Only A to Z: toLowerCase() also folds signs that NTFS keeps apart, which would let one name pass for another.
+const fold = (file) =>
+  process.platform === 'win32' ? file.replace(/[A-Z]/g, (c) => c.toLowerCase()) : file;
 /** Only what git lists is read: nothing it ignores (.env files, keys) and nothing under .git. */
 async function readable(top, file) {
   const full = await real(top, file);
@@ -41,7 +43,11 @@ async function readable(top, file) {
     throw new PackError(`${file}: git ignores it or does not list it, so it is not read here.`);
   return full;
 }
-const readLines = async (top, file) => (await fs.readFile(await readable(top, file), 'utf8')).split(/\r?\n/);
+const readLines = async (top, file) => {
+  const full = await readable(top, file);
+  if ((await fs.stat(full)).size > 32 << 20) throw new PackError(`${file} is larger than 32 MB.`);
+  return (await fs.readFile(full, 'utf8')).split(/\r?\n/);
+};
 
 /** git leaves \s, \d, \w and \b to the system's regex library: macOS has none of them and silently finds nothing. */
 const CLASS = { s: '[:space:]', d: '0-9', w: '[:alnum:]_' };

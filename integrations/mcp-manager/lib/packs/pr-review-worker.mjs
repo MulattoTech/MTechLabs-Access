@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { serve, gh, Budget, PackError, cut, kb } from './pack.mjs';
-import { graphql, split, checks, failedJobs, verdict, verdictLine, claimed, pullLine } from './github.mjs';
+import { graphql, sameRepository, split, checks, failedJobs, verdict, verdictLine, claimed, pullLine } from './github.mjs';
 import { failedLogs, renderLogs } from './logs.mjs';
 import { parseDiff, rank, testNames, sections } from './diff.mjs';
 
@@ -14,7 +14,7 @@ async function load(a) {
       number title state isDraft mergeable mergeStateStatus reviewDecision headRefOid headRefName baseRefName baseRefOid
       additions deletions changedFiles body autoMergeRequest{enabledAt} labels(first:10){nodes{name}}
       commits(last:1){totalCount nodes{commit{${CONTEXTS}}}}
-      closingIssuesReferences(first:5){nodes{number title state body}}
+      closingIssuesReferences(first:5){nodes{number title state body repository{nameWithOwner}}}
       comments(last:40){totalCount nodes{databaseId author{login} createdAt body}}
       reviews(last:30){nodes{databaseId author{login} submittedAt state body commit{oid}}}
       reviewThreads(first:60){totalCount nodes{isResolved isOutdated path line comments(first:4){nodes{author{login} body}}}}
@@ -23,6 +23,7 @@ async function load(a) {
   );
   const p = data.repository?.pullRequest;
   if (!p) throw new PackError(`PR #${a.pr} not found in ${a.repo}.`);
+  p.closingIssuesReferences.nodes = sameRepository(p.closingIssuesReferences.nodes, a.repo);
   return p;
 }
 

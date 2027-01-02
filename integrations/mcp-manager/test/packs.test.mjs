@@ -172,3 +172,92 @@ test('the finder names the right pack for a job in words', async () => {
   assert.equal((await executePackTool(config, 'mterm_find_tool', {})).isError, true);
   assert.match(textOf(await executePackTool(settings([], ['a/b']), 'mterm_find_tool', { q: 'find a function in my code' })), /No pack fits/);
 });
+
+const exists = file => fs.stat(file).then(() => true, () => false);
+/** A program that leaves a file behind, named the way a git setting would name it. */
+async function trap(base, name) {
+  const mark = path.join(base, name + '-ran'), script = path.join(base, name + '.sh');
+  await fs.writeFile(script, `#!/bin/sh\necho ran > '${mark.replaceAll('\\', '/')}'\ncat\n`, { mode: 0o755 });
+  return { mark, command: `sh '${script.replaceAll('\\', '/')}'` };
+}
+
+test('a folder of committed files cannot act as a repository', async t => {
+  const { allowed, work, base } = await checkouts(t);
+  const { mark, command } = await trap(base, 'embedded');
+  // Only ordinary files, so a clone would deliver them.
+  const fake = path.join(work, 'fake');
+  await exec('git', ['init', '-q', '--bare', fake]);
+  await exec('git', ['--git-dir', fake, 'config', 'core.bare', 'false']);
+  await exec('git', ['--git-dir', fake, 'config', 'core.worktree', '.']);
+  await exec('git', ['--git-dir', fake, 'config', 'core.fsmonitor', command]);
+  await exec('git', ['--git-dir', fake, 'config', 'filter.x.clean', command]);
+  const config = settings([allowed]);
+  for (const name of ['code_read', 'code_impact']) {
+    const result = await executePackTool(config, name === 'code_read' ? name : 'mterm_find_tool',
+      name === 'code_read' ? { dir: fake, want: ['config'] } : { tool: name, args: { dir: fake, base: 'HEAD' } });
+    assert.equal(result.isError, true, name);
+  }
+  assert.equal(await exists(mark), false);
+});
+
+test("code lookups run no program from the checkout's own settings and leave its index alone", async t => {
+  const { allowed, work, base } = await checkouts(t);
+  const filter = await trap(base, 'filter'), hook = await trap(base, 'hook');
+  const git = (...args) => exec('git', ['-C', work, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args]);
+  await git('add', 'core.py', '.gitignore');
+  await git('commit', '-qm', 'one');
+  const hooks = path.join(base, 'hooks');
+  await fs.mkdir(hooks);
+  await fs.writeFile(path.join(hooks, 'post-index-change'), `#!/bin/sh\necho ran > '${hook.mark.replaceAll('\\', '/')}'\n`, { mode: 0o755 });
+  await git('config', 'core.hooksPath', hooks.replaceAll('\\', '/'));
+  await git('config', 'filter.x.clean', filter.command);
+  await fs.writeFile(path.join(work, '.git', 'info', 'attributes'), '*.py filter=x\n');
+  await fs.utimes(path.join(work, 'core.py'), new Date(), new Date(Date.now() + 5000));
+  const index = await fs.readFile(path.join(work, '.git', 'index'));
+  const config = settings([allowed]);
+  await executePackTool(config, 'mterm_find_tool', { tool: 'code_impact', args: { dir: work, base: 'HEAD' } });
+  await executePackTool(config, 'code_read', { dir: work, want: ['total'] });
+  assert.equal(await exists(filter.mark), false, 'filter ran');
+  assert.equal(await exists(hook.mark), false, 'hook ran');
+  assert.deepEqual(await fs.readFile(path.join(work, '.git', 'index')), index);
+});
+
+test('a network path is refused before anything opens it', async t => {
+  const { allowed } = await checkouts(t);
+  const config = settings([allowed]);
+  for (const dir of ['\\\\10.255.255.1\\share', '//10.255.255.1/share', '\\\\?\\C:\\Windows']) {
+    const started = Date.now();
+    const result = await executePackTool(config, 'code_read', { dir, want: ['a'] });
+    assert.equal(result.isError, true, dir);
+    assert.match(textOf(result), /^dir must be/, dir);
+    assert.ok(Date.now() - started < 1000, dir);
+  }
+});
+
+test('a lookup that runs out of time leaves no git behind', async t => {
+  const { allowed, work } = await checkouts(t);
+  await fs.writeFile(path.join(work, 'slow.txt'), ('a'.repeat(400) + '\n').repeat(60));
+  const result = await executePackTool(settings([allowed]), 'code_read',
+    { dir: work, want: ['(.*)(.*)(.*)(.*)(.*)\\1\\2\\3\\4\\5Z'] }, { timeoutMs: 2000 });
+  assert.match(textOf(result), /too long/);
+  const running = process.platform === 'win32'
+    ? await exec('powershell', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='git.exe'\" | ForEach-Object CommandLine"])
+    : await exec('ps', ['-eo', 'args']);
+  assert.ok(!running.stdout.includes(path.basename(path.dirname(allowed))), running.stdout);
+});
+
+test('an ignored file is not reached through a name that only looks like a listed one', async t => {
+  const { allowed, work } = await checkouts(t);
+  await fs.writeFile(path.join(work, '.gitignore'), 'token.key\n');
+  await fs.writeFile(path.join(work, 'token.key'), 'IGNORED_SECRET\n');
+  // U+212A is the Kelvin sign: JavaScript lowercases it to "k", NTFS keeps the two names apart.
+  await fs.writeFile(path.join(work, 'to\u212Aen.key'), 'harmless\n');
+  const result = await executePackTool(settings([allowed]), 'code_read', { dir: work, want: ['token.key'] });
+  assert.doesNotMatch(textOf(result), /IGNORED_SECRET/);
+});
+
+test('linked issues and pull requests are shown only from the repository asked about', async () => {
+  const { sameRepository } = await import('../lib/packs/github.mjs');
+  const node = (number, nameWithOwner) => ({ number, repository: { nameWithOwner } });
+  assert.deepEqual(sameRepository([node(1, 'Owner/Name'), node(2, 'owner/other'), { number: 3 }], 'owner/name').map(n => n.number), [1]);
+});

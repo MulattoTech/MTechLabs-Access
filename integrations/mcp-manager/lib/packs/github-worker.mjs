@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { serve, Budget, PackError, ago, cut } from './pack.mjs';
-import { graphql, split, checks, verdict, verdictLine, pullLine } from './github.mjs';
+import { graphql, sameRepository, split, checks, verdict, verdictLine, pullLine } from './github.mjs';
 
 const CONTEXTS = `statusCheckRollup{state contexts(first:100){totalCount nodes{__typename
  ... on CheckRun{name conclusion status databaseId} ... on StatusContext{context state}}}}`;
@@ -17,10 +17,24 @@ const QUEUE = `mergeQueue{entries(first:30){totalCount nodes{position state enqu
 // issueState: a PR's state has another type, and GraphQL refuses two types under one name.
 const ISSUE = `number title issueState:state stateReason updatedAt body labels(first:10){nodes{name}} assignees(first:5){nodes{login}}
  comments(last:8){totalCount nodes{author{login} createdAt body}}
- closedByPullRequestsReferences(first:5,includeClosedPrs:true){nodes{number state}}
- timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:15){nodes{... on CrossReferencedEvent{source{... on PullRequest{number state title}}}}}
- closedBy:timelineItems(itemTypes:[CLOSED_EVENT],last:1){nodes{... on ClosedEvent{createdAt closer{__typename ... on PullRequest{number pullState:state}
- ... on Commit{oid associatedPullRequests(first:1){nodes{number state}}}}}}}`;
+ closedByPullRequestsReferences(first:5,includeClosedPrs:true){nodes{number state repository{nameWithOwner}}}
+ timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:15){nodes{... on CrossReferencedEvent{source{... on PullRequest{number state title repository{nameWithOwner}}}}}}
+ closedBy:timelineItems(itemTypes:[CLOSED_EVENT],last:1){nodes{... on ClosedEvent{createdAt closer{__typename ... on PullRequest{number pullState:state repository{nameWithOwner}}
+ ... on Commit{oid associatedPullRequests(first:1){nodes{number state repository{nameWithOwner}}}}}}}}`;
+
+/** Drops the linked pull requests of other repositories before anything is printed. */
+function onlyOwn(issue, repo) {
+  issue.closedByPullRequestsReferences.nodes = sameRepository(issue.closedByPullRequestsReferences.nodes, repo);
+  issue.timelineItems.nodes = issue.timelineItems.nodes.filter(
+    (t) => t.source && sameRepository([t.source], repo).length,
+  );
+  issue.closedBy.nodes = issue.closedBy.nodes.filter((event) => {
+    const closer = event.closer;
+    if (closer?.associatedPullRequests)
+      closer.associatedPullRequests.nodes = sameRepository(closer.associatedPullRequests.nodes, repo);
+    return closer?.__typename !== 'PullRequest' || sameRepository([closer], repo).length;
+  });
+}
 
 /** An issue the way a worker needs it: the text it has to meet, who is on it, and what was said last. */
 function issueLines(i, budget, room) {
@@ -141,6 +155,7 @@ async function read(a) {
       if (p.__typename === 'Issue') {
         const left = wanted.length - wanted.indexOf(n);
         const part = new Budget(Math.max(900, Math.floor(budget.left / left) - 200));
+        onlyOwn(p, a.repo);
         issueLines(p, part, part.left);
         budget.note(part.toString());
         if (budget.left < 900 && left > 1) {

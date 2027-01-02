@@ -1,6 +1,6 @@
 // MTerm-CLI's read-only tool packs inside the gateway, with a finder for the ones left out of the tool list.
 // Off unless the configuration says packs.enabled. Each call runs one short-lived worker from ./packs.
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -19,7 +19,9 @@ function define(name, id, toolName, { shown, needs, words, description, drop = [
 }
 
 // needs: "roots" reads checkouts on this PC, "repos" reads GitHub with the owner's gh sign-in.
-const PACKS = [
+let packs;
+// Read on first use, so a gateway with the setting off never opens them.
+const allPacks = () => packs ??= [
   define('code_read', 'code', 'read', { shown: true, needs: 'roots',
     words: [/\b(code|source|function|class|method|definition|defined)\b/i, /\b(files?|grep|search|where|read)\b/i] }),
   define('code_impact', 'code', 'impact', { shown: false, needs: 'roots',
@@ -32,12 +34,12 @@ const PACKS = [
     description: 'Why CI failed: each failing test with its assertion, location and nearby code, nothing else. Give repo (owner/name) with pr (head and merge queue), run or job. test + full=true shows one failure whole.',
     words: [/\b(fail(s|ed|ing|ures?)?|red|broke|broken|flaky)\b/i, /\b(ci|checks?|logs?|workflow|job|run)\b/i] }),
 ];
-export const PACK_TOOL_NAMES = new Set([...PACKS.map(pack => pack.name), FINDER]);
+export const PACK_TOOL_NAMES = new Set(['code_read', 'code_impact', 'github_read', 'pr_review', 'ci_failures', FINDER]);
 export const isPackTool = name => PACK_TOOL_NAMES.has(name);
 export const packsEnabled = config => config?.packs?.enabled === true;
 
 const available = config => !packsEnabled(config) ? [] :
-  PACKS.filter(pack => (config.packs[pack.needs] ?? []).length > 0);
+  allPacks().filter(pack => (config.packs[pack.needs] ?? []).length > 0);
 
 const listed = tool => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema,
   annotations: { readOnlyHint: true, destructiveHint: false } });
@@ -88,24 +90,55 @@ const within = (parent, child) => {
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 };
 
+// A checkout can name programs for git to run. These settings, passed in the environment, reach every git that
+// the gateway or a worker starts, submodules included, and outrank what the checkout says.
+const LOCKED = [
+  ['safe.bareRepository', 'explicit'], // A committed folder that looks like a repository is not one.
+  ['core.fsmonitor', 'false'],
+  ['core.hooksPath', '/dev/null'],
+  ['diff.autoRefreshIndex', 'false'], // A lookup does not write the index.
+  ['diff.ignoreSubmodules', 'all'], // Nor does it start git inside submodules, which have settings of their own.
+  ['protocol.allow', 'never'],
+];
+function gitEnvironment(filters = []) {
+  const env = { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' };
+  const settings = [...LOCKED, ...filters.flatMap(name => [
+    [`filter.${name}.clean`, ''], [`filter.${name}.smudge`, ''], [`filter.${name}.process`, ''], [`filter.${name}.required`, 'false'],
+  ])];
+  settings.forEach(([key, value], index) => { env['GIT_CONFIG_KEY_' + index] = key; env['GIT_CONFIG_VALUE_' + index] = value; });
+  env.GIT_CONFIG_COUNT = String(settings.length);
+  return env;
+}
+
 const git = (args) => new Promise((resolve, reject) => {
-  execFile('git', args, { timeout: 10000, windowsHide: true, encoding: 'utf8' },
-    (error, stdout) => error ? reject(error) : resolve(stdout.trim()));
+  execFile('git', args, { timeout: 10000, windowsHide: true, encoding: 'utf8', env: gitEnvironment() },
+    (error, stdout) => error ? reject(error) : resolve(stdout));
 });
 
-/** The folder and the whole checkout around it must be inside a listed folder, links resolved. */
+/**
+ * The folder and the whole checkout around it must be inside a listed folder. A path is compared as text before
+ * anything opens it: opening a network path offers the user's sign-in to that host and can stall the gateway.
+ */
 async function checkDirectory(roots, dir) {
   const refused = () => new Refused(`dir must be an absolute path to a checkout under ${clip(roots, 300)}.`);
-  if (!path.isAbsolute(dir)) throw refused();
-  const allowed = (await Promise.all(roots.map(root => fs.realpath(root).catch(() => null)))).filter(Boolean);
-  const inside = folder => allowed.some(root => within(root, folder));
-  let real;
-  try { real = await fs.realpath(dir); } catch { throw refused(); }
-  if (!inside(real)) throw refused();
+  const network = folder => /^[\\/]{2}/.test(folder);
+  const resolved = (await Promise.all(roots.map(root => fs.realpath(root).catch(() => null)))).filter(Boolean);
+  const listed = [...roots.map(root => path.resolve(root)), ...resolved];
+  const realInside = async folder => {
+    if (!path.isAbsolute(folder) || network(folder) || !listed.some(root => within(root, path.resolve(folder)))) throw refused();
+    const real = await fs.realpath(folder).catch(() => { throw refused(); });
+    if (!resolved.some(root => within(root, real))) throw refused();
+    return real;
+  };
+  const real = await realInside(dir);
   let top;
-  try { top = await fs.realpath(await git(['-C', real, '-c', 'core.fsmonitor=false', 'rev-parse', '--show-toplevel'])); }
+  try { top = (await git(['-C', real, 'rev-parse', '--show-toplevel'])).trim(); }
   catch { throw new Refused('dir is not inside a git checkout.'); }
-  if (!inside(top)) throw refused();
+  const checkout = await realInside(path.resolve(top));
+  // Reading the settings starts nothing. A filter is a program git runs on a file's content, so each is blanked.
+  const keys = await git(['-C', checkout, 'config', '--name-only', '-z', '--get-regexp', '^filter\\.']).catch(() => '');
+  const filters = [...new Set(keys.split('\0').filter(Boolean).map(key => key.slice('filter.'.length, key.lastIndexOf('.'))))];
+  return { dir: real, filters };
 }
 
 function checkRepository(repos, repo) {
@@ -139,28 +172,62 @@ function checkArguments(schema, args) {
   }
 }
 
+/** The worker and whatever it started: on Windows a git.exe wrapper outlives a kill of its parent alone. */
+function killTree(child) {
+  return new Promise(done => {
+    if (process.platform !== 'win32') {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+      return done();
+    }
+    const taskkill = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
+    execFile(taskkill, ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, timeout: 10000 }, () => { child.kill(); done(); });
+  });
+}
+
 /** One request on stdin, one answer on stdout, and the worker ends. Its stderr is not forwarded. */
-function runWorker(worker, request, { nodePath, timeoutMs }) {
+function runWorker(worker, request, { nodePath, timeoutMs, env }) {
   return new Promise((resolve, reject) => {
-    const child = execFile(nodePath, [path.join(HERE, worker)], {
-      cwd: HERE, timeout: timeoutMs, maxBuffer: 1 << 18, windowsHide: true, encoding: 'utf8',
-      env: { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' },
-    }, (error, stdout) => {
-      if (error) return reject(new Refused(error.killed ? 'The pack took too long. Ask for less.' : 'The pack tool failed.'));
-      try { resolve(JSON.parse(stdout).result.text.join('')); } catch { reject(new Refused('The pack tool failed.')); }
+    const child = spawn(nodePath, [path.join(HERE, worker)], {
+      cwd: HERE, env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    let stdout = '', stopped = false;
+    const stop = message => {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timer);
+      void killTree(child).then(() => reject(new Refused(message)));
+    };
+    const timer = setTimeout(() => stop('The pack took too long. Ask for less.'), timeoutMs);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => {
+      stdout += chunk;
+      if (stdout.length > 1 << 18) stop('The pack tool failed.');
+    });
+    child.on('error', () => stop('The pack tool failed.'));
+    child.on('close', code => {
+      if (stopped) return;
+      clearTimeout(timer);
+      try {
+        if (code !== 0) throw new Error('worker_failed');
+        resolve(JSON.parse(stdout).result.text.join(''));
+      } catch { reject(new Refused('The pack tool failed.')); }
     });
     child.stdin.on('error', () => {});
     child.stdin.end(JSON.stringify(request) + '\n');
   });
 }
 
-async function runPack(config, pack, args, run) {
+async function runPack(config, pack, args, { run, timeoutMs }) {
   checkArguments(pack.inputSchema, args);
-  if (pack.needs === 'roots') await checkDirectory(config.packs.roots, args.dir);
-  else checkRepository(config.packs.repos, args.repo);
+  let filters = [], passed = args;
+  if (pack.needs === 'roots') {
+    const checked = await checkDirectory(config.packs.roots, args.dir);
+    filters = checked.filters;
+    passed = { ...args, dir: checked.dir };
+  } else checkRepository(config.packs.repos, args.repo);
   const text = await run(pack.id + '-worker.mjs',
-    { protocol: 'mterm-pack-stdio/1', id: randomUUID(), pack: pack.id, version: manifest(pack.id).version, tool: pack.toolName, arguments: args },
-    { nodePath: config.nodePath, timeoutMs: pack.timeoutMs });
+    { protocol: 'mterm-pack-stdio/1', id: randomUUID(), pack: pack.id, version: manifest(pack.id).version, tool: pack.toolName, arguments: passed },
+    { nodePath: config.nodePath, timeoutMs: timeoutMs ?? pack.timeoutMs, env: gitEnvironment(filters) });
   return answer(text, text.startsWith('ERROR: '));
 }
 
@@ -181,7 +248,7 @@ function find(have, q) {
 // Agents pass a name the way their own app writes it, with a server in front or dashes for underscores.
 const plain = name => String(name).replace(/^mcp__.+?__/, '').replace(/-/g, '_').toLowerCase();
 
-export async function executePackTool(config, name, args = {}, { run = runWorker } = {}) {
+export async function executePackTool(config, name, args = {}, { run = runWorker, timeoutMs } = {}) {
   try {
     const have = available(config);
     const byName = wanted => {
@@ -189,12 +256,12 @@ export async function executePackTool(config, name, args = {}, { run = runWorker
       if (!pack) throw new Refused(`No pack tool is called that. Packs here: ${have.map(item => item.name).join(', ')}.`);
       return pack;
     };
-    if (name !== FINDER) return await runPack(config, byName(name), args, run);
+    if (name !== FINDER) return await runPack(config, byName(name), args, { run, timeoutMs });
     const { q = '', tool = '', args: inner = {}, ...extra } = args ?? {};
     if (Object.keys(extra).length || typeof q !== 'string' || q.length > 4000 || typeof tool !== 'string' || tool.length > 128) {
       throw new Refused('The finder takes q, or tool and args.');
     }
-    if (tool) return await runPack(config, byName(tool), inner, run);
+    if (tool) return await runPack(config, byName(tool), inner, { run, timeoutMs });
     if (!q.trim()) throw new Refused('Give q (the job in words), or tool and args.');
     return answer(find(have, q));
   } catch (error) {
