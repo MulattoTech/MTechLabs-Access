@@ -180,6 +180,17 @@ test('the backup is restarted alone, and comes back when the new one stops', { s
   assert.equal(startScriptEntry(fs.readFileSync(script, 'utf8')), next.entry);
 });
 
+test('the window is started without a terminal and answers only by a click', async () => {
+  const read = name => fs.readFileSync(new URL(`../updater/${name}`, import.meta.url), 'utf8');
+  assert.match(read('Install-Shortcut.ps1'), /--headless [^\n]*window\.ps1/);
+  assert.match(read('Update MTerm-CLI.cmd'), /if "%~1"=="" if exist window\.ps1/);
+  const window = read('window.ps1');
+  assert.match(window, /'update\.mjs', '--window'/);
+  // The one place that writes an answer is the function a button calls.
+  assert.equal(window.match(/StandardInput\.WriteLine/g).length, 1);
+  assert.doesNotMatch(window, /--answer/);
+});
+
 test('a shortcut made before the rename still starts the updater', async () => {
   const read = name => fs.readFileSync(new URL('../updater/' + name, import.meta.url), 'utf8').replace(/\r/g, '');
   assert.match(read('Update MRDC.cmd'), /^call "%~dp0Update MTerm-CLI\.cmd" %\*$/m);
