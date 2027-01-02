@@ -1,3 +1,4 @@
+// Test fixture: copy of the runtime plan schema. The gateway that owns it is in MulattoTech/MTerm-CLI, manager/lib/.
 import path from 'node:path';
 
 const fail = () => { throw new Error('invalid_dev_runtime_plan'); };

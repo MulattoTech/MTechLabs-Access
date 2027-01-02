@@ -1,9 +1,8 @@
 # M-TechLabs Access Control and Tacticus Code Watch
 
-Managed desktop MCP dependency work has its own
-[source qualification contract](integrations/mcp-manager/qualification/README.md).
-The proposed upstream upgrade is separate from the deployed Worker and live
-desktop runtime.
+The MTerm-CLI desktop gateway and its updater live in
+[MulattoTech/MTerm-CLI](https://github.com/MulattoTech/MTerm-CLI/tree/main/manager).
+This repository keeps the website's admin page for them.
 
 The independent [DEV edge boundary](DEV-EDGE.md) validates dedicated routing
 declarations and owner authorization. Its source entry remains disabled for
