@@ -3,7 +3,7 @@ import {HttpError,ownerIdentity,readSession,createSession,requireCsrf,ADMIN_COOK
 import {jsonBody} from './admin.js';
 
 const MANAGER_ORIGIN = 'https://mcp-origin.m-techlabs.com';
-const MAX_RESPONSE_BYTES = 65536;
+const MAX_RESPONSE_BYTES = 262144; // Room for the tool list: 200 tools at most.
 const TIMEOUT_MS = 6000;
 const json = (body,status=200,headers={}) => Response.json(body,{status,headers});
 const object = value => !!value && typeof value==='object' && !Array.isArray(value);
@@ -52,6 +52,24 @@ function projectToolkit(value) {
     const controls=validateToolkitControls({capabilities:value.capabilities,maxConcurrentJobs:value.maxConcurrentJobs,jobTimeoutSeconds:value.jobTimeoutSeconds});
     return {schemaVersion:1,...controls,roots:value.roots.slice(0,8).filter(item=>typeof item==='string'&&/^[a-z][a-z0-9_-]{0,31}$/.test(item))};
   }catch{return null;}
+}
+
+function projectToolList(value) {
+  if(!object(value)||!date(value.readAt)||!Array.isArray(value.tools)||count(value.total)===null)return null;
+  return {readAt:date(value.readAt),total:value.total,
+    tools:value.tools.slice(0,200).filter(item=>object(item)&&typeof item.name==='string'&&/^[a-zA-Z0-9_.-]{1,100}$/.test(item.name)).map(item=>({
+      name:item.name,description:text(item.description,120),
+      source:typeof item.source==='string'&&/^[a-z][a-z0-9-]{0,39}$/.test(item.source)?item.source:'unknown',
+      readOnly:bool(item.readOnly),allowedWhenReadOnly:bool(item.allowedWhenReadOnly),
+    }))};
+}
+
+function projectUsage(value) {
+  if(!object(value)||!Array.isArray(value.tools)||!Array.isArray(value.listReads))return null;
+  const named=name=>typeof name==='string'&&/^[a-zA-Z0-9_.-]{1,100}$/.test(name);
+  return {since:date(value.since),
+    tools:value.tools.slice(0,200).filter(item=>object(item)&&named(item.name)).map(item=>({name:item.name,calls:count(item.calls),lastUsedAt:date(item.lastUsedAt)})),
+    listReads:value.listReads.slice(0,32).filter(item=>object(item)&&named(item.client)).map(item=>({client:item.client,count:count(item.count),lastReadAt:date(item.lastReadAt)}))};
 }
 
 // Project only the public status contract. Never relay raw upstream JSON,
@@ -104,6 +122,7 @@ export function projectManagerStatus(value) {
       available:bool(coordinator.available),scope:choice(coordinator.scope,['shared-state-directory']),
       inflight:coordinatorAvailable?count(coordinator.inflight):null,queued:coordinatorAvailable?count(coordinator.queued):null,
       uncertain:coordinatorAvailable?count(coordinator.uncertain):null,queueCapacity:count(coordinator.queueCapacity),
+      ...(coordinatorAvailable&&projectUsage(coordinator.usage)?{usage:projectUsage(coordinator.usage)}:{}),
       clients:(coordinatorAvailable&&Array.isArray(coordinator.clients)?coordinator.clients:[]).slice(0,64).filter(object).map(item=>({
         client:typeof item.client==='string'&&/^[a-zA-Z0-9_.-]{1,80}$/.test(item.client)?item.client:'unknown',inflight:count(item.inflight),queued:count(item.queued),uncertain:count(item.uncertain),
       })),
@@ -132,6 +151,7 @@ export function projectManagerStatus(value) {
       idleTimeoutSeconds:count(remote.idleTimeoutSeconds),idleTeardownDeferred:bool(remote.idleTeardownDeferred),
       lastToolListCount:count(remote.lastToolListCount),lastSuccessfulRequestAt:date(remote.lastSuccessfulRequestAt),
       lastSuccessfulToolAt:date(remote.lastSuccessfulToolAt),clientIdentityTracked:false,
+      toolList:projectToolList(remote.toolList),
       resourceSupport:bool(remote.resourceSupport),promptSupport:bool(remote.promptSupport),
       // Tool metadata is intentionally not attributed to a browser client: this transport is stateless.
       // Do not pass through arguments, file paths, outputs or client-supplied identity fields.

@@ -35,6 +35,87 @@ function remoteStatus(remote){
     (clients.length?`<div class="table-wrap"><table><thead><tr><th>Client-reported name</th><th>Version</th><th>Last initialized</th></tr></thead><tbody>${clients.map(client=>`<tr><td>${esc(client.name)}</td><td>${esc(client.version||'Unknown')}</td><td>${esc(time(client.lastInitializedAt))}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">No client initialization has been recorded since this manager started.</p>')+
     '<p class="small muted">These labels are supplied by clients. They identify protocol observations, not a verified OAuth account or a persistent connection. Confirm sign-in in each client.</p>';
 }
+const toolSources={'desktop-commander':'Desktop Commander',mterm:'MTerm',packs:'MTerm packs'};
+// What the tool says about itself, and whether this manager's read-only switch lets it run. The two can differ.
+function readOnlyLabel(item){
+  if(item.readOnly===true)return item.allowedWhenReadOnly===false?'Yes, but off in read-only mode':'Yes';
+  return item.allowedWhenReadOnly===true?'Runs in read-only mode':item.readOnly===false?'No':'Not stated';
+}
+function toolList(status){
+  const remote=status?.remoteMcp,list=remote?.toolList,usage=status?.coordinator?.usage;
+  const source=item=>toolSources[item.source]||item.source;
+  const used=new Map((usage?.tools||[]).map(item=>[item.name,item]));
+  let head;
+  if(list){
+    const totals={};for(const item of list.tools)totals[source(item)]=(totals[source(item)]||0)+1;
+    head=`<p><strong>${amount(list.total)} tools</strong> — ${esc(Object.entries(totals).map(([name,total])=>total+' '+name).join(', '))}. Read from the gateway ${esc(time(list.readAt))}.</p>`+
+      (list.total>list.tools.length?`<p class="notice">Only the first ${list.tools.length} are listed below.</p>`:'');
+  }else head='<p class="muted">'+(remote?'No tool list yet. It is read once a client has used the self-hosted endpoint since this manager started. An older manager never reports it.':'The tool list is unknown while the manager is offline.')+'</p>';
+  if(!usage)head+='<p class="muted">Use counts are not available from this manager.</p>';
+  else{
+    const reads=usage.listReads,total=reads.reduce((sum,item)=>sum+(item.count||0),0);
+    const calls=usage.tools.reduce((sum,item)=>sum+(item.calls||0),0);
+    head+=`<p><strong>${calls} tool calls</strong> and <strong>${total} reads of the tool list</strong> since ${esc(time(usage.since))}.${reads.length?' List reads by route: '+esc(reads.map(item=>item.client+' '+item.count+' (last '+time(item.lastReadAt)+')').join(', '))+'.':''}</p>`;
+  }
+  // A tool that has been called is shown even before there is a list.
+  const listed=new Set((list?.tools||[]).map(item=>item.name));
+  const items=[...(list?.tools||[]),...[...used.keys()].filter(name=>!listed.has(name)).map(name=>({name,unlisted:true}))];
+  if(!items.length)return head;
+  const rows=items.map(item=>{
+    const use=used.get(item.name),calls=use?use.calls:0;
+    const from=item.unlisted?'':source(item),access=item.unlisted?'':readOnlyLabel(item);
+    const count=!usage?'Unknown':String(calls);
+    return `<tr data-source="${esc(from)}" data-calls="${esc(calls)}" data-text="${esc((item.name+' '+(item.description||'')).toLowerCase())}">`+
+      `<td class="mcp-tool"><code>${esc(item.name)}</code><span class="small">${item.unlisted?'Not in the current list':esc(item.description)}</span></td>`+
+      `<td><span class="mcp-chip">${from?esc(from):'—'}</span></td>`+
+      `<td><span class="mcp-chip" data-access="${item.readOnly===true?'read':'write'}">${access?esc(access):'—'}</span></td>`+
+      `<td class="mcp-calls"><strong>${esc(count)}</strong>${use?`<span class="small">${esc(time(use.lastUsedAt))}</span>`:''}</td></tr>`;
+  }).join('');
+  return head+`<div class="table-wrap"><table class="mcp-tool-table"><thead><tr><th>Tool</th><th>From</th><th>Read-only</th><th class="mcp-calls">Calls</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+// Search and filters stay outside the redrawn area, so typing survives a refresh.
+function filterTools(){
+  const words=$('#mcp-tool-search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const from=$('#mcp-tool-source').value,usedOnly=$('#mcp-tool-used').checked;
+  let shown=0,all=0;
+  document.querySelectorAll('#mcp-tools tbody tr').forEach(row=>{
+    const match=words.every(word=>row.dataset.text.includes(word))&&(!from||row.dataset.source===from)&&(!usedOnly||Number(row.dataset.calls)>0);
+    row.hidden=!match;all+=1;if(match)shown+=1;
+  });
+  $('#mcp-tool-shown').textContent=all?`${shown} of ${all} shown`:'';
+}
+function fillSources(status){
+  const select=$('#mcp-tool-source'),chosen=select.value;
+  const names=[...new Set((status?.remoteMcp?.toolList?.tools||[]).map(item=>toolSources[item.source]||item.source))].sort();
+  const options='<option value="">All sources</option>'+names.map(name=>`<option value="${esc(name)}">${esc(name)}</option>`).join('');
+  if(select.innerHTML!==options){select.innerHTML=options;select.value=names.includes(chosen)?chosen:'';}
+}
+function renderSummary(status){
+  const list=status?.remoteMcp?.toolList,usage=status?.coordinator?.usage,policy=status?.policy;
+  const calls=usage?.tools?usage.tools.reduce((sum,item)=>sum+(item.calls||0),0):null;
+  const tile=(label,value,tone)=>`<article data-tone="${tone}"><span class="small muted">${esc(label)}</span><strong>${esc(value)}</strong></article>`;
+  $('#mcp-summary').innerHTML=tile('Manager',status?'Online':'Offline',status?'good':'bad')+
+    tile('Tools',Number.isInteger(list?.total)?list.total:'—','')+
+    tile('Tool calls',calls===null?'—':calls,'')+
+    tile('Access',!policy?'—':!policy.enabled?'Paused':policy.readOnly?'Read-only':'Read and write',!policy?'':!policy.enabled?'bad':policy.readOnly?'good':'warn');
+}
+// Only changed content is written, so a quiet gateway does not disturb scrolling or a text selection.
+let shownTools='';
+function renderTools(status){
+  const html=toolList(status),total=status?.remoteMcp?.toolList?.total;
+  fillSources(status);renderSummary(status);
+  if(html!==shownTools){$('#mcp-tools').innerHTML=html;shownTools=html;}
+  filterTools();
+  $('#mcp-tool-total').textContent=Number.isInteger(total)?total+' tools now':'Not read yet';
+  $('#mcp-tools-updated').textContent=status?'Updated '+new Date().toLocaleTimeString():'Not connected';
+}
+let watching=false;
+async function refreshTools(){
+  if(document.hidden||busy||watching)return;watching=true;
+  try{const value=await api('/status');renderTools(value.status);}
+  catch{renderTools(null);}
+  finally{watching=false;}
+}
 function geminiDiagnostics(remote){
   if(!remote)return '<p class="muted">Live manager status is unavailable. The historical Gemini file result above remains a dated observation, not a current connection check.</p>';
   const clients=Array.isArray(remote.observedClients)?remote.observedClients:[];
@@ -134,6 +215,7 @@ function render(){
   $('#mcp-policy-state').textContent=dirty?'Unsaved edits. Background refresh is paused.':!value?.connected?'Policy is unavailable. Refresh status before sending or retrying a change.':!status?.policyValid?'Local policy is invalid. Repair it on the PC before making changes here.':`Current policy: ${status.policy.enabled?(isShared&&status.coordinator?.available!==true?'enabled, execution blocked until shared admission is verified':'accepting new calls'):'paused'}, ${status.policy.readOnly?'read-only tools':'write-capable tools'}, up to ${status.policy.maxInflight} concurrent call(s) ${isShared?'across enrolled gateways':'per instance (legacy)'}.`;
   $('#mcp-policy-state').classList.toggle('mcp-policy-dirty',dirty);
   $('#mcp-remote-status').innerHTML=remoteStatus(status?.remoteMcp);
+  renderTools(status);
   $('#mcp-gemini-live').innerHTML=geminiDiagnostics(status?.remoteMcp);
   $('#mcp-coordinator').innerHTML=status?coordinatorStatus(status):'<p class="muted">Scheduler status is unknown while the manager is offline.</p>';
   $('#mcp-deployment').innerHTML=deploymentStatus(status);
@@ -147,6 +229,26 @@ function render(){
 }
 async function refresh(){if(busy)return;busy=true;$('#mcp-refresh').disabled=true;try{snapshot=await api('/status');csrf=snapshot.csrf;if(!snapshot.connected)notice(snapshot.configured?'Local manager is unavailable. Policy state could not be verified; check its PC service and private route before retrying.':'Private manager connection is not configured. Status is unavailable and controls are disabled.',true,'connection');else if(noticeKind==='connection'){$('#mcp-notice').classList.add('hidden');noticeKind=null;}}catch(error){snapshot=null;csrf=null;notice(error.message,true,'connection');}finally{busy=false;$('#mcp-refresh').disabled=false;render();}}
 $('#mcp-refresh').addEventListener('click',()=>refresh());
+$('#mcp-tool-search').addEventListener('input',filterTools);
+$('#mcp-tool-source').addEventListener('change',filterTools);
+$('#mcp-tool-used').addEventListener('change',filterTools);
+function showTab(name){
+  document.querySelectorAll('[data-mcp-tab]').forEach(button=>{
+    const on=button.dataset.mcpTab===name;
+    button.setAttribute('aria-selected',String(on));
+    $('#mcp-view-'+button.dataset.mcpTab).hidden=!on;
+  });
+}
+document.querySelectorAll('[data-mcp-tab]').forEach(button=>button.addEventListener('click',()=>{showTab(button.dataset.mcpTab);history.replaceState(null,'','#'+button.dataset.mcpTab);}));
+// A link or address may name a tab or anything inside one.
+function openHash(){
+  const id=location.hash.slice(1),target=id?document.getElementById('mcp-view-'+id)||document.getElementById(id):null;
+  const view=target?.closest('.mcp-view');
+  showTab(view?view.id.slice('mcp-view-'.length):'tools');
+  if(view&&target!==view)target.scrollIntoView();
+}
+window.addEventListener('hashchange',openHash);
+openHash();
 $('#mcp-copy-endpoint').addEventListener('click',async()=>{const input=$('#mcp-endpoint');try{await navigator.clipboard.writeText(input.value);notice('Endpoint URL copied. Complete OAuth owner sign-in separately in each AI client.');}catch{input.focus();input.select();notice('Select and copy the endpoint URL, then complete owner sign-in separately in each AI client.');}});
 $('#mcp-policy').addEventListener('change',markPolicyDirty);
 $('#mcp-inflight').addEventListener('input',()=>{updateConcurrencyPreview();markPolicyDirty();});
@@ -218,4 +320,6 @@ $('#mcp-jobs').addEventListener('click',async event=>{
 });
 document.addEventListener('visibilitychange',()=>{if(!document.hidden && !dirty && !toolkitDirty)refresh();});
 setInterval(()=>{if(!document.hidden && !dirty && !toolkitDirty && !busy)refresh();},30000);
+// The tool section alone follows the gateway closely, also while a form has unsaved edits.
+setInterval(refreshTools,5000);
 refresh();

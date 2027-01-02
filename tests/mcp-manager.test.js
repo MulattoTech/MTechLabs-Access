@@ -116,7 +116,7 @@ test('redirects, non-JSON, oversized responses and failures remain offline witho
   const calls=mockNetwork(t,()=>reply());
   const replies=[()=>new Response('SECRET',{status:302,headers:{Location:'https://evil.invalid'}}),()=>new Response('SECRET',{status:503}),
     ()=>new Response('SECRET',{headers:{'Content-Type':'text/html'}}),()=>new Response('{bad SECRET',{headers:{'Content-Type':'application/json'}}),
-    ()=>new Response(JSON.stringify({...sample(),extra:'x'.repeat(65536)}),{headers:{'Content-Type':'application/json'}}),
+    ()=>new Response(JSON.stringify({...sample(),extra:'x'.repeat(262144)}),{headers:{'Content-Type':'application/json'}}),
     ()=>Response.json({schemaVersion:2,token:SERVICE_TOKEN}),()=>{throw Error('SECRET network error');}];
   for(const next of replies){reply=next;const data=await (await get(env)).json();assert.equal(data.configured,true);assert.equal(data.connected,false);assert.equal(data.status,null);assert.equal(JSON.stringify(data).includes('SECRET'),false);}
   assert.equal(calls.length,replies.length);
@@ -229,10 +229,10 @@ test('Gemini Web connection card documents the exact OAuth and historical verifi
   assert.match(html,/<h3>ChatGPT web<\/h3>/);
   assert.match(html,/<h3>Claude\.ai<\/h3>/);
   assert.match(html,/<h3>Gemini Web<\/h3>/);
-  assert.equal((html.match(/class="mcp-client-card"/g)||[]).length,3);
+  assert.equal((html.match(/class="mcp-client-card"/g)||[]).length,4);
   assert.match(html,/https:\/\/mcp\.m-techlabs\.com\/mcp/);
   assert.match(html,/https:\/\/gemini\.google\.com\/customize\/connectors/);
-  assert.match(html,/plugins_6aed1a85300481919559498b458ed278/);
+  assert.match(html,/plugin_asdk_app_6af0c8a4c2b08191bf5c00d3b4f18dbb/);
   const gemini=html.match(/<article class="mcp-client-card"[^>]*>[\s\S]*?<\/article>/g)?.find(card=>card.includes('<h3>Gemini Web</h3>'));
   assert.ok(gemini,'Gemini Web must have its own connection card');
   for(const item of [/November 19, 2026/,/32 read-only tools/,/Get File Information/,/PKCE/,/automatic registration/i,/manual public-client/i,/no client secret/i,/Cloudflare Access/,/Current connection: unknown/i]){
@@ -242,6 +242,20 @@ test('Gemini Web connection card documents the exact OAuth and historical verifi
   assert.doesNotMatch(html,/oauth-redirect\.googleusercontent\.com\/r\/user_bound_custom-mcp-/);
   const css=await (await get(env,'/admin/mcp/assets/mcp.css')).text();
   assert.match(css,/\.mcp-client-grid/);
+});
+
+test('the owner can open Satelligence plugin setup without a manager connection',async t=>{
+  const env=await fixture(t,false),calls=mockNetwork(t);
+  const response=await get(env,'/admin/mcp');
+  assert.equal(response.status,200);
+  const html=await response.text();
+  const card=[...html.matchAll(/<article class="mcp-client-card"[^>]*>([\s\S]*?)<\/article>/g)]
+    .find(([,content])=>content.includes('<h3>Satelligence</h3>'))?.[1];
+  assert.ok(card,'Satelligence must appear in the owner MCP client setup');
+  assert.match(card,/href="https:\/\/satelligence\.m-techlabs\.com\/#plugins"[^>]*rel="noopener noreferrer"/);
+  assert.match(card,/Local MCP/);
+  assert.match(card,/MTerm-CLI plugin/);
+  assert.equal(calls.length,0);
 });
 
 test('management inventory is display-only and cannot create delegated local-tool grants',async t=>{
@@ -308,7 +322,7 @@ test('owner-only Gemini diagnostic panel distinguishes the verified file test an
 test('connect instructions link the private ChatGPT connector without claiming individual OAuth status',async()=>{
   const html=await readFile(new URL('../public/mcp.html',import.meta.url),'utf8');
   assert.match(html,/https:\/\/mcp\.m-techlabs\.com\/mcp/);assert.match(html,/dynamic client registration \(DCR\)/);
-  assert.match(html,/href="https:\/\/chatgpt\.com\/plugins\/plugins_6aed1a85300481919559498b458ed278" target="_blank" rel="noopener noreferrer"/);
+  assert.match(html,/href="https:\/\/chatgpt\.com\/plugins\/plugin_asdk_app_6af0c8a4c2b08191bf5c00d3b4f18dbb" target="_blank" rel="noopener noreferrer"/);
   assert.match(html,/href="https:\/\/claude\.ai" target="_blank" rel="noopener noreferrer"/);assert.match(html,/OAuth with automatic client registration/);
   assert.match(html,/This page does not track individual client OAuth sign-in/);assert.equal(html.includes('Manual sign-in pending'),false);
   assert.match(html,/does not replace or modify your hosted Remote Desktop Commander connection/);
@@ -409,4 +423,36 @@ test('job submission is owner-scoped, strictly typed, verified and never accepts
   assert.equal(JSON.stringify(response).includes('SECRET'),false);
   const events=await rows(env.DB,"SELECT * FROM audit WHERE target='mcp-manager' ORDER BY id");
   assert.deepEqual(events.map(x=>x.outcome),['requested','allowed']);assert.equal(JSON.stringify(events).includes('MyRepo'),false);
+});
+
+test('the tool list reaches the page with only its public fields',()=>{
+  const raw=sample();
+  raw.remoteMcp={transport:'streamable-http',endpoint:'/mcp',state:'idle',toolList:{readAt:'2027-01-01T20:00:00Z',total:3,extra:'SECRET',tools:[
+    {name:'read_file',description:'Read a file.',source:'desktop-commander',readOnly:true,allowedWhenReadOnly:true,inputSchema:{secret:'SECRET'}},
+    {name:'bad name',description:'dropped'},
+    {name:'pack_tool',description:'x'.repeat(500),source:'NOT A SOURCE',readOnly:'yes'},
+  ]}};
+  const list=projectManagerStatus(raw).remoteMcp.toolList;
+  assert.equal(list.total,3);
+  assert.deepEqual(list.tools.map(tool=>tool.name),['read_file','pack_tool']);
+  assert.equal(list.tools[1].description.length,120);
+  assert.equal(list.tools[1].source,'unknown');
+  assert.equal(list.tools[1].readOnly,null);
+  assert.doesNotMatch(JSON.stringify(list),/SECRET/);
+  assert.equal(projectManagerStatus(sample()).remoteMcp,null);
+  raw.remoteMcp.toolList=null;
+  assert.equal(projectManagerStatus(raw).remoteMcp.toolList,null);
+});
+
+test('use counts reach the page with only their public fields',()=>{
+  const raw=sample();
+  raw.coordinator={available:true,scope:'shared-state-directory',usage:{since:'2027-01-01T20:00:00Z',secret:'SECRET',
+    tools:[{name:'read_file',calls:7,lastUsedAt:'2027-01-01T21:00:00Z',args:'SECRET'},{name:'bad name',calls:1}],
+    listReads:[{client:'remote-web',count:3,lastReadAt:'2027-01-01T21:00:00Z',token:'SECRET'}]}};
+  const usage=projectManagerStatus(raw).coordinator.usage;
+  assert.deepEqual(usage.tools.map(item=>[item.name,item.calls]),[['read_file',7]]);
+  assert.deepEqual(usage.listReads.map(item=>[item.client,item.count]),[['remote-web',3]]);
+  assert.doesNotMatch(JSON.stringify(usage),/SECRET/);
+  raw.coordinator.available=false;
+  assert.equal(projectManagerStatus(raw).coordinator.usage,undefined);
 });

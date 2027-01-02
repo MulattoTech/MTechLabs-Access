@@ -1,7 +1,7 @@
 import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { validateRuntimePlan } from '../integrations/mcp-manager/lib/dev-runtime-plan.mjs';
+import { validateRuntimePlan } from './fixtures/dev-runtime-plan.mjs';
 
 // Contract tests authored independently of the implementation. Missing APIs
 // are a baseline capability gap; routing assertions also run on the old entry.
