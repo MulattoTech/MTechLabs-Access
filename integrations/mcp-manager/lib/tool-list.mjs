@@ -37,7 +37,8 @@ export async function readAllTools(client, options) {
   const tools = [];
   let cursor;
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const result = await client.listTools(cursor ? { cursor } : undefined, options);
+    // The mark keeps this read out of the count of client reads.
+    const result = await client.listTools({ ...(cursor ? { cursor } : {}), _meta: { 'mterm/dashboard': true } }, options);
     tools.push(...result.tools);
     cursor = result.nextCursor;
     if (!cursor) return tools;

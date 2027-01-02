@@ -7,6 +7,7 @@ import { readPolicySync } from './policy.mjs';
 export const GLOBAL_QUEUE_CAPACITY = 128;
 export const CLIENT_QUEUE_CAPACITY = 64;
 const EVENT_CAPACITY = 100;
+const USAGE_NAMES = 500; // A client can ask for any name, so the number of counters is bounded.
 const MAX_DATABASE_BYTES = 16 * 1024 * 1024;
 const IDENTIFIER = /^[a-zA-Z0-9_.-]{1,100}$/;
 const SESSION_ID = /^[a-zA-Z0-9_.-]{1,128}$/;
@@ -41,7 +42,7 @@ function processIsAlive(pid) {
 function emptyStatus() {
   return {
     available: true, scope: 'shared-state-directory', inflight: 0, queued: 0,
-    uncertain: 0, queueCapacity: GLOBAL_QUEUE_CAPACITY, clients: [], recentEvents: [],
+    uncertain: 0, queueCapacity: GLOBAL_QUEUE_CAPACITY, clients: [], recentEvents: [], usage: null,
   };
 }
 
@@ -82,6 +83,31 @@ function transaction(database, operation) {
     } catch { /* an unconfirmed rollback must never be retried automatically */ }
     throw error;
   }
+}
+
+// Lasting totals: 'call' counts admitted calls per tool, 'list' counts tool-list reads per client. Counting must
+// never stop a call, so a failure here is ignored.
+function addUsage(database, kind, name, amount, now) {
+  try {
+    const known = database.prepare('SELECT 1 FROM usage WHERE kind = ? AND name = ?').get(kind, name);
+    if (!known && database.prepare('SELECT COUNT(*) AS count FROM usage').get().count >= USAGE_NAMES) return;
+    database.prepare(`INSERT INTO usage (kind, name, count, last_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT (kind, name) DO UPDATE SET count = count + excluded.count, last_at = excluded.last_at`)
+      .run(kind, name, amount, now);
+  } catch { /* the totals miss this one */ }
+}
+
+// Null until a gateway that counts has opened this database.
+function readUsage(database) {
+  if (!database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage'").get()) return null;
+  const rows = database.prepare('SELECT kind, name, count, last_at FROM usage ORDER BY count DESC LIMIT ?').all(USAGE_NAMES);
+  const since = rows.find(row => row.kind === 'since');
+  const of = kind => rows.filter(row => row.kind === kind && IDENTIFIER.test(row.name));
+  return {
+    since: since ? new Date(since.last_at).toISOString() : null,
+    tools: of('call').slice(0, 200).map(row => ({ name: row.name, calls: row.count, lastUsedAt: new Date(row.last_at).toISOString() })),
+    listReads: of('list').slice(0, 32).map(row => ({ client: row.name, count: row.count, lastReadAt: new Date(row.last_at).toISOString() })),
+  };
 }
 
 function appendEvent(database, type, row, now) {
@@ -155,9 +181,15 @@ export async function createCoordinator({
         sequence INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
         type TEXT NOT NULL, client TEXT NOT NULL, tool_name TEXT NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS usage (
+        kind TEXT NOT NULL, name TEXT NOT NULL, count INTEGER NOT NULL, last_at INTEGER NOT NULL,
+        PRIMARY KEY (kind, name)
+      ) STRICT;
       `);
       database.prepare('INSERT OR IGNORE INTO metadata (id, version, policy_path) VALUES (1, 1, ?)')
         .run(canonicalPolicyPath(policyPath));
+      // Its time is when counting began.
+      database.prepare("INSERT OR IGNORE INTO usage (kind, name, count, last_at) VALUES ('since', '', 0, ?)").run(now());
       const metadata = database.prepare('SELECT version, policy_path FROM metadata WHERE id = 1').get();
       if (metadata?.version !== 1) throw new Error('unsupported_coordination_version');
       if (metadata.policy_path !== canonicalPolicyPath(policyPath)) throw new Error('coordination_policy_mismatch');
@@ -239,8 +271,13 @@ export async function createCoordinator({
         database.prepare("UPDATE requests SET state = 'active', acquired_at = ? WHERE ticket_id = ?").run(timestamp, ticketId);
         database.prepare('UPDATE metadata SET last_client = ? WHERE id = 1').run(client);
         appendEvent(database, 'admitted', row, timestamp);
+        addUsage(database, 'call', row.tool_name, 1, timestamp);
         return { granted: true };
       });
+    },
+
+    countListReads(amount) {
+      return operate(timestamp => addUsage(database, 'list', client, amount, timestamp));
     },
 
     cancel(ticketId) {
@@ -338,6 +375,7 @@ export async function readCoordinatorStatus(stateDirectory, { policyPath } = {})
       .filter(row => /^(queued|admitted|completed|cancelled|expired|rejected|uncertain|orphaned|reconciled)$/.test(row.type) &&
         /^[a-zA-Z0-9_.-]{1,64}$/.test(row.client) && IDENTIFIER.test(row.tool_name) && Number.isSafeInteger(row.at))
       .map(row => ({ time: new Date(row.at).toISOString(), type: row.type, client: row.client, toolName: row.tool_name }));
+    status.usage = readUsage(database);
     database.exec('COMMIT');
     return status;
   } catch {

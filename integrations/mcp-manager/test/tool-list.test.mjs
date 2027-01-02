@@ -29,6 +29,6 @@ test('a long list keeps its true total and stays small enough to relay', () => {
 
 test('every page is read, and an endless list is an error instead of a short total', async () => {
   const pages = { undefined: { tools: [{ name: 'a' }], nextCursor: '2' }, 2: { tools: [{ name: 'b' }] } };
-  assert.deepEqual((await readAllTools({ listTools: async params => pages[params?.cursor] })).map(tool => tool.name), ['a', 'b']);
+  assert.deepEqual((await readAllTools({ listTools: async params => pages[params.cursor] })).map(tool => tool.name), ['a', 'b']);
   await assert.rejects(readAllTools({ listTools: async () => ({ tools: [], nextCursor: 'again' }) }), /tool_list_too_long/);
 });

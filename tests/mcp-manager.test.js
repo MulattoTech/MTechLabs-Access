@@ -429,3 +429,16 @@ test('the tool list reaches the page with only its public fields',()=>{
   raw.remoteMcp.toolList=null;
   assert.equal(projectManagerStatus(raw).remoteMcp.toolList,null);
 });
+
+test('use counts reach the page with only their public fields',()=>{
+  const raw=sample();
+  raw.coordinator={available:true,scope:'shared-state-directory',usage:{since:'2027-01-01T20:00:00Z',secret:'SECRET',
+    tools:[{name:'read_file',calls:7,lastUsedAt:'2027-01-01T21:00:00Z',args:'SECRET'},{name:'bad name',calls:1}],
+    listReads:[{client:'remote-web',count:3,lastReadAt:'2027-01-01T21:00:00Z',token:'SECRET'}]}};
+  const usage=projectManagerStatus(raw).coordinator.usage;
+  assert.deepEqual(usage.tools.map(item=>[item.name,item.calls]),[['read_file',7]]);
+  assert.deepEqual(usage.listReads.map(item=>[item.client,item.count]),[['remote-web',3]]);
+  assert.doesNotMatch(JSON.stringify(usage),/SECRET/);
+  raw.coordinator.available=false;
+  assert.equal(projectManagerStatus(raw).coordinator.usage,undefined);
+});

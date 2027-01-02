@@ -264,3 +264,17 @@ test('the tool list and its time stay after the idle gateway closes', async t =>
   assert.equal(status.remoteMcp.state, 'idle');
   assert.equal(status.remoteMcp.toolList.total, 2 + ENGINEERING_TOOLS.length);
 });
+
+test('status counts a client\'s calls and list reads as they happen, not the dashboard\'s own read', async t => {
+  const f = await remoteFixture(t);
+  const client = await f.client();
+  const usage = async () => (await f.getStatus()).coordinator.usage;
+  for (let i = 0; i < 100 && !(await f.getStatus()).remoteMcp.toolList; i += 1) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual((await usage()).listReads, []);
+  await client.listTools();
+  await client.callTool({ name: 'read_file', arguments: {} });
+  assert.deepEqual((await usage()).listReads.map(item => [item.client, item.count]), [['remote-web', 1]]);
+  assert.deepEqual((await usage()).tools.map(item => [item.name, item.calls]), [['read_file', 1]]);
+  await client.callTool({ name: 'read_file', arguments: {} });
+  assert.equal((await usage()).tools[0].calls, 2);
+});

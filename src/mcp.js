@@ -64,6 +64,14 @@ function projectToolList(value) {
     }))};
 }
 
+function projectUsage(value) {
+  if(!object(value)||!Array.isArray(value.tools)||!Array.isArray(value.listReads))return null;
+  const named=name=>typeof name==='string'&&/^[a-zA-Z0-9_.-]{1,100}$/.test(name);
+  return {since:date(value.since),
+    tools:value.tools.slice(0,200).filter(item=>object(item)&&named(item.name)).map(item=>({name:item.name,calls:count(item.calls),lastUsedAt:date(item.lastUsedAt)})),
+    listReads:value.listReads.slice(0,32).filter(item=>object(item)&&named(item.client)).map(item=>({client:item.client,count:count(item.count),lastReadAt:date(item.lastReadAt)}))};
+}
+
 // Project only the public status contract. Never relay raw upstream JSON,
 // request headers, URLs, credentials, local paths or arbitrary command output.
 export function projectManagerStatus(value) {
@@ -114,6 +122,7 @@ export function projectManagerStatus(value) {
       available:bool(coordinator.available),scope:choice(coordinator.scope,['shared-state-directory']),
       inflight:coordinatorAvailable?count(coordinator.inflight):null,queued:coordinatorAvailable?count(coordinator.queued):null,
       uncertain:coordinatorAvailable?count(coordinator.uncertain):null,queueCapacity:count(coordinator.queueCapacity),
+      ...(coordinatorAvailable&&projectUsage(coordinator.usage)?{usage:projectUsage(coordinator.usage)}:{}),
       clients:(coordinatorAvailable&&Array.isArray(coordinator.clients)?coordinator.clients:[]).slice(0,64).filter(object).map(item=>({
         client:typeof item.client==='string'&&/^[a-zA-Z0-9_.-]{1,80}$/.test(item.client)?item.client:'unknown',inflight:count(item.inflight),queued:count(item.queued),uncertain:count(item.uncertain),
       })),

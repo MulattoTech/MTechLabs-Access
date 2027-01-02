@@ -49,6 +49,7 @@ export async function startGateway({
   let queuePollTimer;
   let metadataChain = Promise.resolve();
   let diagnosticShown = false;
+  let uncountedListReads = 0;
   let resolveCompleted;
   const completed = new Promise(resolve => { resolveCompleted = resolve; });
   let coordinator;
@@ -114,6 +115,12 @@ export async function startGateway({
     };
     metadataChain = metadataChain.then(() => atomicWriteJson(instancePath, snapshot)).catch(diagnostic);
     return metadataChain;
+  }
+
+  // The database can be briefly busy; what was not counted yet goes with the next read or heartbeat.
+  function countListReads() {
+    if (!uncountedListReads || !coordinator) return;
+    try { coordinator.countListReads(uncountedListReads); uncountedListReads = 0; } catch { /* try again later */ }
   }
 
   function touch() {
@@ -386,6 +393,11 @@ export async function startGateway({
       return;
     }
     reserved.add(key);
+    // One read of the list, not one per page. The dashboard's own read is marked and left out.
+    if (message.method === 'tools/list' && !message.params?.cursor && !message.params?._meta?.['mterm/dashboard']) {
+      uncountedListReads += 1;
+      countListReads();
+    }
     dispatch(message, false, key);
   }
 
@@ -451,7 +463,7 @@ export async function startGateway({
   child.stderr.on('data', diagnostic);
   child.stdin.on('error', diagnostic);
   child.once('error', diagnostic);
-  const heartbeat = setInterval(() => { if (!closed) { void writeMetadata(); void pump(); } }, 15000);
+  const heartbeat = setInterval(() => { if (!closed) { countListReads(); void writeMetadata(); void pump(); } }, 15000);
   heartbeat.unref?.();
 
   function close() {
@@ -488,6 +500,7 @@ export async function startGateway({
       flushBookkeeping();
       if (bookkeeping.size) await delay(40);
     }
+    countListReads();
     try { coordinator?.close(); } catch { diagnostic(); }
     await metadataChain.catch(() => {});
     await fs.unlink(instancePath).catch(() => {});
