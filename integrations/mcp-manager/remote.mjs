@@ -4,6 +4,7 @@ import { readJsonBody } from './lib/http-body.mjs';
 import { ManagedStdioTransport } from './lib/managed-transport.mjs';
 import { MANAGER_VERSION } from './lib/status.mjs';
 import { managerInstance } from './lib/config.mjs';
+import { readAllTools, summarizeTools } from './lib/tool-list.mjs';
 
 const MAX_HTTP_REQUESTS = 64;
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -71,6 +72,9 @@ export function createRemoteMcp(config, {
   let activeUpstreamRequests = 0;
   let mayHaveDetachedJobs = false;
   let lastToolListCount = null;
+  let toolList = null; // Last full list read from a gateway; kept after that gateway closes.
+  let toolListBackend; // The gateway it was read from.
+  let toolListReading;
   let lastSuccessfulRequestAt = null;
   let lastSuccessfulToolAt = null;
   const observedClients = new Map();
@@ -87,6 +91,7 @@ export function createRemoteMcp(config, {
       clientIdentityTracked: false,
       resourceSupport: backend ? Boolean(backend.capabilities.resources) : null,
       promptSupport: backend ? Boolean(backend.capabilities.prompts) : null,
+      toolList,
       observedClients: [...observedClients.values()],
       recentToolCalls: [...recentToolCalls],
     };
@@ -201,6 +206,29 @@ export function createRemoteMcp(config, {
     }
   }
 
+  /**
+   * Reads the tool list for the dashboard from a gateway that is already running for a client, once per gateway.
+   * It never starts one, so reading status stays free of side effects, and status never waits for it.
+   */
+  function refreshToolList() {
+    const owned = backend;
+    if (toolListReading || !owned || starting || closing || stopping || owned === toolListBackend) return toolListReading;
+    activeUpstreamRequests += 1;
+    clearTimeout(idleTimer);
+    toolListReading = (async () => {
+      try {
+        toolList = summarizeTools(await readAllTools(owned.client, { timeout: upstreamTimeoutMs }));
+        toolListBackend = owned;
+      } catch { /* The last good list and its time stay. The next status read tries again. */ }
+      finally {
+        activeUpstreamRequests -= 1;
+        toolListReading = undefined;
+        scheduleIdleClose();
+      }
+    })();
+    return toolListReading;
+  }
+
   function protocolServer(owned) {
     const hasResources = Boolean(owned.capabilities.resources);
     const hasPrompts = Boolean(owned.capabilities.prompts);
@@ -215,6 +243,11 @@ export function createRemoteMcp(config, {
     server.setRequestHandler(sdk.ListToolsRequestSchema, request => invoke(async () => {
       const result = await owned.client.listTools(request.params, options);
       lastToolListCount = result.tools.length;
+      // A client's own request refreshes the dashboard too, when it got the whole list at once.
+      if (!request.params?.cursor && !result.nextCursor) {
+        toolList = summarizeTools(result.tools);
+        toolListBackend = owned;
+      }
       return hasResources ? result : { ...result, tools: result.tools.map(toolWithoutUnsupportedUi) };
     }));
     server.setRequestHandler(sdk.CallToolRequestSchema, request => invoke(
@@ -304,5 +337,5 @@ export function createRemoteMcp(config, {
     state = 'stopped';
   }
 
-  return { handle, status, close };
+  return { handle, status, refreshToolList, close };
 }

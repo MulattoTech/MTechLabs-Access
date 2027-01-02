@@ -236,3 +236,31 @@ test('stateless endpoint rejects sessions, oversized/batched input and unsupport
   assert.equal(tools.tools[0]._meta['fixture/preserve'], true);
   assert.equal((await f.getStatus()).remoteMcp.resourceSupport, false);
 });
+
+test('status shows every tool once a client has woken the gateway, even one that never listed them', async t => {
+  const f = await remoteFixture(t);
+  assert.equal((await f.getStatus()).remoteMcp.toolList, null);
+  assert.equal((await f.getStatus()).remoteMcp.sdkLoaded, false); // Reading status starts nothing.
+  await f.client(); // Initializes only.
+  let status = await f.getStatus();
+  for (let i = 0; i < 100 && !status.remoteMcp.toolList; i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    status = await f.getStatus();
+  }
+  const list = status.remoteMcp.toolList;
+  assert.equal(list.total, 2 + ENGINEERING_TOOLS.length);
+  assert.deepEqual(list.tools.slice(0, 2).map(tool => tool.name), ['read_file', 'start_process']);
+  assert.ok(Date.parse(list.readAt));
+  assert.equal(JSON.stringify(list).includes('inputSchema'), false);
+  assert.deepEqual(status.remoteMcp.recentToolCalls, []); // The dashboard's own read is not a client's call.
+  assert.equal((await f.getStatus()).remoteMcp.toolList.readAt, list.readAt);
+});
+
+test('the tool list and its time stay after the idle gateway closes', async t => {
+  const f = await remoteFixture(t, { idleTimeoutMs: 50 });
+  await (await f.client()).listTools();
+  await new Promise(resolve => setTimeout(resolve, 600));
+  const status = await f.getStatus();
+  assert.equal(status.remoteMcp.state, 'idle');
+  assert.equal(status.remoteMcp.toolList.total, 2 + ENGINEERING_TOOLS.length);
+});

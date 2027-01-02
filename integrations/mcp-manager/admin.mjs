@@ -74,7 +74,9 @@ export async function createAdminServer(config, { configPath, remoteOptions } = 
       }
       if (request.url === '/v1/status' && request.method === 'GET') {
         request.resume();
-        return respond(response, 200, { ...await collectStatus(config, startedAt), remoteMcp: remote.status() });
+        const value = { ...await collectStatus(config, startedAt), remoteMcp: remote.status() };
+        void remote.refreshToolList();
+        return respond(response, 200, value);
       }
       if (request.url === '/mcp') return remote.handle(request, response);
       if (request.url === '/v1/toolkit' && request.method === 'GET') {

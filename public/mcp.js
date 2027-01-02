@@ -35,6 +35,22 @@ function remoteStatus(remote){
     (clients.length?`<div class="table-wrap"><table><thead><tr><th>Client-reported name</th><th>Version</th><th>Last initialized</th></tr></thead><tbody>${clients.map(client=>`<tr><td>${esc(client.name)}</td><td>${esc(client.version||'Unknown')}</td><td>${esc(time(client.lastInitializedAt))}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">No client initialization has been recorded since this manager started.</p>')+
     '<p class="small muted">These labels are supplied by clients. They identify protocol observations, not a verified OAuth account or a persistent connection. Confirm sign-in in each client.</p>';
 }
+const toolSources={'desktop-commander':'Desktop Commander',mterm:'MTerm'};
+// What the tool says about itself, and whether this manager's read-only switch lets it run. The two can differ.
+function readOnlyLabel(item){
+  if(item.readOnly===true)return item.allowedWhenReadOnly===false?'Yes, but off in read-only mode':'Yes';
+  return item.allowedWhenReadOnly===true?'Runs in read-only mode':item.readOnly===false?'No':'Not stated';
+}
+function toolList(remote){
+  const list=remote?.toolList;
+  if(!list)return '<p class="muted">'+(remote?'No tool list yet. It is read once a client has used the self-hosted endpoint since this manager started; then refresh. An older manager never reports it.':'The tool list is unknown while the manager is offline.')+'</p>';
+  const source=item=>toolSources[item.source]||item.source;
+  const totals={};for(const item of list.tools)totals[source(item)]=(totals[source(item)]||0)+1;
+  const rows=list.tools.map(item=>`<tr><td><code>${esc(item.name)}</code></td><td>${esc(item.description)}</td><td>${esc(source(item))}</td><td>${esc(readOnlyLabel(item))}</td></tr>`).join('');
+  return `<p><strong>${amount(list.total)} tools</strong> — ${esc(Object.entries(totals).map(([name,total])=>total+' '+name).join(', '))}. Read from the gateway ${esc(time(list.readAt))}.</p>`+
+    (list.total>list.tools.length?`<p class="notice">Only the first ${list.tools.length} are listed below.</p>`:'')+
+    `<div class="table-wrap"><table><thead><tr><th>Tool</th><th>What it does</th><th>From</th><th>Read-only</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
 function geminiDiagnostics(remote){
   if(!remote)return '<p class="muted">Live manager status is unavailable. The historical Gemini file result above remains a dated observation, not a current connection check.</p>';
   const clients=Array.isArray(remote.observedClients)?remote.observedClients:[];
@@ -134,6 +150,7 @@ function render(){
   $('#mcp-policy-state').textContent=dirty?'Unsaved edits. Background refresh is paused.':!value?.connected?'Policy is unavailable. Refresh status before sending or retrying a change.':!status?.policyValid?'Local policy is invalid. Repair it on the PC before making changes here.':`Current policy: ${status.policy.enabled?(isShared&&status.coordinator?.available!==true?'enabled, execution blocked until shared admission is verified':'accepting new calls'):'paused'}, ${status.policy.readOnly?'read-only tools':'write-capable tools'}, up to ${status.policy.maxInflight} concurrent call(s) ${isShared?'across enrolled gateways':'per instance (legacy)'}.`;
   $('#mcp-policy-state').classList.toggle('mcp-policy-dirty',dirty);
   $('#mcp-remote-status').innerHTML=remoteStatus(status?.remoteMcp);
+  $('#mcp-tools').innerHTML=toolList(status?.remoteMcp);
   $('#mcp-gemini-live').innerHTML=geminiDiagnostics(status?.remoteMcp);
   $('#mcp-coordinator').innerHTML=status?coordinatorStatus(status):'<p class="muted">Scheduler status is unknown while the manager is offline.</p>';
   $('#mcp-deployment').innerHTML=deploymentStatus(status);
