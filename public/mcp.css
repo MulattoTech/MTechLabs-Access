@@ -19,3 +19,34 @@
 
 #mcp-tools td:nth-child(2){min-width:7rem}
 #mcp-tools td:nth-child(3){min-width:12rem}
+
+/* 2027-01 layout: summary, tabs, tool list */
+.mcp-page{--radius:12px}
+.mcp-page .admin-main{max-width:1180px;width:100%;margin:0 auto;padding:28px 32px}
+.mcp-page .admin-heading h1{font-size:1.9rem;letter-spacing:-.02em;margin-bottom:4px}
+.mcp-page .admin-heading p{margin:0}
+.mcp-page h2{font-size:1.15rem;letter-spacing:-.01em}
+.mcp-page .eyebrow{margin-bottom:8px}
+.mcp-page .panel{padding:22px;margin-bottom:16px}
+.mcp-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:20px 0}
+.mcp-summary article{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:14px 16px}
+.mcp-summary strong{display:block;font-size:1.5rem;font-weight:650;font-variant-numeric:tabular-nums}
+.mcp-summary [data-tone=good] strong{color:var(--accent)}.mcp-summary [data-tone=warn] strong{color:var(--gold)}.mcp-summary [data-tone=bad] strong{color:var(--danger)}
+.mcp-tabs{position:sticky;top:0;z-index:2;display:flex;gap:4px;overflow-x:auto;background:var(--bg);border-bottom:1px solid var(--line);margin-bottom:18px;padding-top:4px}
+.mcp-tabs button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--muted);padding:10px 14px;white-space:nowrap;font-weight:600;font-size:.88rem}
+.mcp-tabs button:hover{color:var(--ink)}.mcp-tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--accent)}
+.mcp-tool-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
+.mcp-tool-bar input[type=search]{flex:1 1 16rem;width:auto}.mcp-tool-bar select{width:auto;background:var(--panel2)}
+.mcp-tool-table td{padding:10px 12px}.mcp-tool-table td:first-child{padding-left:0}
+.mcp-tool-table tbody tr:hover{background:var(--panel2)}
+.mcp-tool code{font-size:.86rem;font-weight:650;overflow-wrap:anywhere}
+.mcp-chip{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:2px 9px;font-size:.72rem;color:var(--muted)}
+.mcp-chip[data-access=read]{color:var(--accent);border-color:#435137}.mcp-chip[data-access=write]{color:var(--gold);border-color:#5c4e2b}
+.mcp-tool-table .mcp-calls{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mcp-view[hidden],.mcp-tool-table tr[hidden]{display:none}
+@media(max-width:740px){.mcp-page .admin-main{padding:20px 16px}.mcp-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.mcp-page .panel{padding:16px}
+.mcp-tool-table thead{display:none}.mcp-tool-table tr{display:flex;flex-wrap:wrap;gap:4px 8px;border-bottom:1px solid var(--line);padding:10px 0}
+.mcp-tool-table td{border:0;padding:0}.mcp-tool-table td.mcp-tool{flex-basis:100%}.mcp-tool-table .mcp-calls{margin-left:auto}.mcp-calls .small{display:none}}
+.mcp-page .mcp-tool .small{font-size:.8rem;line-height:1.45;margin-top:2px}
+#mcp-tools>p{font-size:.81rem;color:var(--muted);margin-bottom:6px}
+#mcp-tools>p.notice{color:var(--ink)}
