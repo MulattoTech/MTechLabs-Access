@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
+import path from 'node:path';
 
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_TIMEOUT_MS = 300000;
@@ -8,6 +9,16 @@ const MAX_OUTPUT_CAP = 500000;
 function normalizeBoundedInt(value, fallback, min, max) {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min) return fallback;
   return Math.min(value, max);
+}
+
+/** The process and whatever it started: killing only the parent leaves the rest running and holding its pipes. */
+function killTree(child) {
+  if (process.platform === 'win32' && child.pid) {
+    const taskkill = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
+    execFile(taskkill, ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, timeout: 10000 }, () => child.kill());
+  } else child.kill();
+  // A descendant that survives must not keep the call open.
+  setTimeout(() => { child.stdout?.destroy(); child.stderr?.destroy(); }, 3000).unref();
 }
 
 /** Launches one executable with an argument vector (never a shell command). */
@@ -30,7 +41,7 @@ export function runCommand(executable, args, { cwd, stdin, signal, timeoutMs = D
       return;
     }
     let output = '', truncated = false, timedOut = false, aborted = false, launchError = null, settled = false, seenFirstChunk = false;
-    const abort = () => { aborted = true; processHandle.kill(); };
+    const abort = () => { aborted = true; killTree(processHandle); };
     if (signal) { signal.addEventListener('abort', abort, { once: true }); if (signal.aborted) abort(); }
     const capture = chunk => {
       if (output.length >= safeMaxOutput) { truncated = true; return; }
@@ -46,7 +57,7 @@ export function runCommand(executable, args, { cwd, stdin, signal, timeoutMs = D
     processHandle.stdout.on('data', capture);
     processHandle.stderr.on('data', capture);
     processHandle.on('error', () => { launchError = 'process_launch_failed'; });
-    const timer = setTimeout(() => { timedOut = true; processHandle.kill(); }, safeTimeout);
+    const timer = setTimeout(() => { timedOut = true; killTree(processHandle); }, safeTimeout);
     timer.unref?.();
     processHandle.on('close', (code, exitSignal) => {
       if (settled) return;
