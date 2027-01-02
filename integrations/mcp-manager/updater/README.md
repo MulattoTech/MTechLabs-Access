@@ -27,10 +27,16 @@ down during a switch, the next start offers to put the earlier settings back.
 An update deploys nothing. The dashboard and `mcp.m-techlabs.com` ask the manager on the PC each time, so they show the new
 version and tools right after the switch. ChatGPT keeps its own copy of the tool list until its connector is refreshed.
 
+## The window
+
+The button opens a window, not a terminal: both versions, the five steps, what the updater says, and a button for each
+answer. `window.ps1` only shows and passes on clicks; `update.mjs --window` still decides everything. Closing it before the
+switch stops the update. During the switch and while the record is saved, closing only minimizes it.
+
 ## Other options
 
 Run `"Update MTerm-CLI.cmd" --to 0.3.9` for one exact version, `--back` for the earlier one, and `--check` to download and test
-without switching. `Install-Shortcut.ps1` makes the shortcut for the clone that it is in.
+without switching. With an option, the updater runs as text in a terminal. `Install-Shortcut.ps1` makes the shortcut for the clone that it is in.
 
 The button was called **Update MRDC** before. `Update MRDC.cmd` only passes on to the new file, so an old shortcut keeps
 working. Run `Install-Shortcut.ps1` once to replace the shortcut.
