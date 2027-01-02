@@ -8,7 +8,7 @@ const labels={corroborated:'Corroborated',player_confirmed:'Player-confirmed wor
 function notice(message,error=false){const el=$('#notice');el.textContent=message;el.classList.remove('hidden');el.classList.toggle('error',error);}
 async function api(path,body){const options=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':state.session?.csrf||''},body:JSON.stringify(body)};const res=await fetch(path,options);const data=await res.json();if(!res.ok)throw new Error(data.error||'Request failed.');return data;}
 async function start(){try{state.session=await api('/api/session');$('#loading').classList.add('hidden');$('#owner-link').href=state.session.ownerUrl;
-  if(state.session.authenticated){$('#tracker').classList.remove('hidden');$('#login').classList.add('hidden');$('#logout').classList.remove('hidden');await loadCodes();}
+  if(state.session.authenticated){$('#tracker').classList.remove('hidden');$('#login').classList.add('hidden');$('#logout').classList.remove('hidden');await loadCodes();loadPremium();}
   else{$('#login').classList.remove('hidden');$('#tracker').classList.add('hidden');$('#logout').classList.add('hidden');$('#guild-form').classList.toggle('hidden',!state.session.guildEnabled);$('#google-state').textContent=state.session.googleConfigured?'Approved Google accounts can sign in here.':'Google sign-in is awaiting owner setup. The existing Cloudflare owner login is available.';$('#account-login').firstChild.textContent=state.session.googleConfigured?'Sign in with Google or Cloudflare ':'Owner sign-in with Cloudflare ';}}
   catch(error){$('#loading').classList.add('hidden');notice(error.message,true);}}
 async function loadCodes(){state.data=await api('/api/codes');state.serverOffset=state.data.serverTime-Math.floor(Date.now()/1000);render();}
@@ -44,4 +44,42 @@ document.querySelectorAll('[data-filter]').forEach(button=>button.addEventListen
 $('#search').addEventListener('input',e=>{state.query=e.target.value.toLowerCase().trim();renderList();});$('#hide-redeemed').addEventListener('change',e=>{state.hideRedeemed=e.target.checked;renderList();});
 $('#codes').addEventListener('click',async e=>{const button=e.target.closest('[data-copy],[data-share]');if(!button)return;const code=button.dataset.copy||button.dataset.share;const item=state.data.codes.find(c=>c.code===code);try{await navigator.clipboard.writeText(button.dataset.share?`${code}\n${item.rewards||'Rewards not yet confirmed'}`:code);const old=button.textContent;button.textContent='Copied ✓';setTimeout(()=>button.textContent=old,1800);}catch{notice('Your browser blocked clipboard access. Select and copy the code text.',true);}});
 $('#codes').addEventListener('change',async e=>{try{if(e.target.dataset.redeemed){const code=e.target.dataset.redeemed;await api('/api/redeemed',{code,redeemed:e.target.checked});state.data.codes.find(c=>c.code===code).redeemed=e.target.checked;render();}else if(e.target.dataset.report&&e.target.value){await api('/api/report',{code:e.target.dataset.report,outcome:e.target.value});notice('Your redemption report was recorded. It is separate from your personal checklist.');await loadCodes();}}catch(error){notice(error.message,true);}});
+
+const OPPORTUNITY_FEED='https://raw.githubusercontent.com/MulattoTech/MTechLabs-Access/main/data/tacticus-opportunities.json';
+let premiumLoaded=false;
+async function loadPremium(){
+  if(premiumLoaded)return;premiumLoaded=true;
+  const root=$('#premium-offers'),status=$('#premium-status');
+  const add=(parent,tag,content,css)=>{const el=document.createElement(tag);el.textContent=content;if(css)el.className=css;parent.append(el);return el;};
+  const link=(parent,label,url)=>{try{const u=new URL(url);if(u.protocol!=='https:'||u.username||u.password)return;const el=add(parent,'a',label,'button secondary');el.href=u.href;el.target='_blank';el.rel='noopener noreferrer';}catch{}};
+  try{
+    const response=await fetch(OPPORTUNITY_FEED,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:AbortSignal.timeout(8000)});
+    if(!response.ok)throw new Error('Feed unavailable');
+    const reader=response.body.getReader();let total=0;const chunks=[];for(;;){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>65536){await reader.cancel();throw new Error('Feed too large');}chunks.push(value);}
+    const bytes=new Uint8Array(total);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+    const feed=JSON.parse(new TextDecoder().decode(bytes));
+    if(feed.schemaVersion!==1||!Array.isArray(feed.opportunities)||feed.opportunities.length>50||!/^\d{4}-\d{2}-\d{2}$/.test(feed.checkedAt))throw Error('Invalid feed');
+    const today=new Date().toISOString().slice(0,10);
+    const stale=Date.now()-Date.parse(feed.checkedAt)>7*86400000;
+    status.textContent='Last reviewed: '+feed.checkedAt+(stale?' ? Review is stale; verify availability':'');
+    root.replaceChildren();
+    for(const o of feed.opportunities){
+      if(!o||typeof o.title!=='string'||!['free','paid','giveaway'].includes(o.category)||!['confirmed','availability_unconfirmed','closed','upcoming'].includes(o.status))continue;
+      const closed=o.status==='closed'||(o.signupDeadline&&o.signupDeadline<today)||(o.redeemDeadline&&o.redeemDeadline<today);
+      const card=add(root,'article','','code-card');
+      add(card,'span',closed?'Closed / deadline passed':o.status==='confirmed'&&!stale?'Confirmed offer':o.status==='upcoming'?'Upcoming':'Availability unconfirmed','badge');
+      add(card,'h3',o.title.slice(0,200),'code-name');
+      for(const [label,key] of [['Reward','reward'],['Cost','cost'],['Eligibility','eligibility'],['Sign-up deadline','signupDeadline'],['Redeem by','redeemDeadline'],['Notes','notes']])if(typeof o[key]==='string')add(card,'p',label+': '+o[key].slice(0,700),'small');
+      link(card,'Official source ?',o.url);if(!closed)link(card,'Claim / learn more ?',o.claimUrl);
+      if(o.priceUrl)link(card,'Price source ?',o.priceUrl);
+    }
+    if(!root.childElementCount)add(root,'p','No reviewed opportunities currently listed.','muted');
+  }catch{status.textContent='Premium feed unavailable. Public code tracking is unaffected.';premiumLoaded=false;}
+}
+$('#copy-guild').addEventListener('click',async()=>{
+  const codes=(state.data?.codes||[]).filter(c=>!c.redeemed&&['corroborated','player_confirmed','likely_active'].includes(c.status));
+  if(!codes.length){notice('No unredeemed active codes to share.');return;}
+  try{await navigator.clipboard.writeText(codes.map(c=>c.code+'\n'+(c.rewards||'Rewards not yet confirmed')).join('\n\n'));notice('Guild-ready codes copied.');}catch{notice('Clipboard unavailable.',true);}
+});
+
 setInterval(updateClock,1000);start();

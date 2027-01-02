@@ -149,7 +149,7 @@ async function handle(request,env,ctx) {
   throw new HttpError(404,'Not found.');
 }
 
-export function secureResponse(response) {
+export function secureResponse(response, codeWatchPage=false) {
   if(response.status===101)return response;
   const headers=new Headers(response.headers);
   headers.set('Cache-Control','no-store');
@@ -157,7 +157,7 @@ export function secureResponse(response) {
   headers.set('Referrer-Policy','strict-origin-when-cross-origin');
   headers.set('X-Frame-Options','DENY');
   headers.set('Permissions-Policy','camera=(), microphone=(), geolocation=()');
-  headers.set('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+  headers.set('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'"+(codeWatchPage?' https://raw.githubusercontent.com/MulattoTech/MTechLabs-Access/main/data/tacticus-opportunities.json':'')+"; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
   return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
 }
 export default {
@@ -166,7 +166,7 @@ export default {
       const response=await handle(request,env,ctx);
       // Do not replace legacy applications' own CSP; their gate adds only no-store.
       if(response.headers.get('X-MTechLabs-Authorization')==='enforced'||response.status===101)return response;
-      return secureResponse(response);
+      return secureResponse(response,new URL(request.url).hostname===env.CODE_HOST&&new URL(request.url).pathname==='/');
     }catch(error){
       const status=error instanceof HttpError?error.status:500;
       if(status===500)console.error('Request failed',error?.name||'Error');

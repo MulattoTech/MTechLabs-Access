@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": "2027-01-02",
+  "opportunities": [
+    {
+      "id": "warhammer-plus-obael-2027",
+      "title": "Brother Obael ? Warhammer+ subscriber reward",
+      "category": "paid",
+      "status": "confirmed",
+      "reward": "Full Brother Obael character unlock",
+      "cost": "US$8.49/month or US$74.99/year; subscription renews",
+      "eligibility": "Subscribe to Warhammer+ by January 3, 2027",
+      "signupDeadline": "2027-01-03",
+      "redeemDeadline": "2027-02-28",
+      "url": "https://www.warhammer-community.com/en-gb/articles/jlqnjkyy/astartes-ii-ready-to-make-its-debut-on-warhammer-tv/",
+      "claimUrl": "https://warhammerplus.com/",
+      "priceUrl": "https://warhammerplus.com/",
+      "notes": "Exact cutoff time not published; subscribe before the deadline. No purchase is made by this service."
+    },
+    {
+      "id": "dow4-thothmek-2026",
+      "title": "Thothmek ? Dawn of War IV newsletter",
+      "category": "free",
+      "status": "availability_unconfirmed",
+      "reward": "130 Thothmek shards (full unlock)",
+      "cost": "Free newsletter signup",
+      "eligibility": "Subscribe to the Dawn of War IV newsletter; the promotion describes email delivery within 72 hours",
+      "signupDeadline": null,
+      "redeemDeadline": null,
+      "url": "https://www.deepsilver.com/games/dawn-of-war-iv/news/dawn-of-war-iv-x-tacticus-claim-your-free-in-game-rewards",
+      "claimUrl": "https://www.deepsilver.com/games/dawn-of-war-iv/news/dawn-of-war-iv-x-tacticus-claim-your-free-in-game-rewards",
+      "notes": "New issuance is unconfirmed. The January 1 deadline on the source explicitly follows the separate public DOW4FRIEND offer; do not assume the unique code is currently available."
+    }
+  ]
+}
