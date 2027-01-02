@@ -70,8 +70,8 @@ async function loadPremium(){
       add(card,'span',closed?'Closed / deadline passed':o.status==='confirmed'&&!stale?'Confirmed offer':o.status==='upcoming'?'Upcoming':'Availability unconfirmed','badge');
       add(card,'h3',o.title.slice(0,200),'code-name');
       for(const [label,key] of [['Reward','reward'],['Cost','cost'],['Eligibility','eligibility'],['Sign-up deadline','signupDeadline'],['Redeem by','redeemDeadline'],['Notes','notes']])if(typeof o[key]==='string')add(card,'p',label+': '+o[key].slice(0,700),'small');
-      link(card,'Official source ?',o.url);if(!closed)link(card,'Claim / learn more ?',o.claimUrl);
-      if(o.priceUrl)link(card,'Price source ?',o.priceUrl);
+      link(card,'Source',o.url);if(!closed)link(card,'Claim / learn more',o.claimUrl);
+      if(o.priceUrl)link(card,'Price source',o.priceUrl);
     }
     if(!root.childElementCount)add(root,'p','No reviewed opportunities currently listed.','muted');
   }catch{status.textContent='Premium feed unavailable. Public code tracking is unaffected.';premiumLoaded=false;}
