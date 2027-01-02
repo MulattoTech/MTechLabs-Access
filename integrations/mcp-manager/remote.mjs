@@ -5,6 +5,7 @@ import { ManagedStdioTransport } from './lib/managed-transport.mjs';
 import { MANAGER_VERSION } from './lib/status.mjs';
 import { managerInstance } from './lib/config.mjs';
 import { readAllTools, summarizeTools } from './lib/tool-list.mjs';
+import { packInstructions } from './lib/packs.mjs';
 
 const MAX_HTTP_REQUESTS = 64;
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -237,7 +238,9 @@ export function createRemoteMcp(config, {
     if (hasPrompts) capabilities.prompts = {};
     // Do not promise subscriptions, listChanged, sampling, tasks, or sessions
     // through a stateless bridge that does not implement them.
-    const server = new sdk.Server({ name: 'MTerm-CLI', version: MANAGER_VERSION }, { capabilities });
+    // The note on connect names the packs. Without the pack setting there is none, as before.
+    const note = packInstructions(config);
+    const server = new sdk.Server({ name: 'MTerm-CLI', version: MANAGER_VERSION }, { capabilities, ...(note ? { instructions: note } : {}) });
     server.onerror = () => {};
     const options = { timeout: upstreamTimeoutMs };
     server.setRequestHandler(sdk.ListToolsRequestSchema, request => invoke(async () => {

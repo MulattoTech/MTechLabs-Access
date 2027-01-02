@@ -1,0 +1,120 @@
+{
+  "id": "code",
+  "version": "0.2.0",
+  "tools": [
+    {
+      "name": "read",
+      "description": "Read code, several things in one call: files, line ranges, definitions by name with their users, text to find. want: [\"a/b.py\", \"a/b.py:40-90\", \"a/b.py#save\", \"Store.save\", \"lease|expired\"]. about=\"words\" gives only the matching parts of long files. dir: your checkout. in: where to search.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dir": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "want": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "minItems": 1,
+            "maxItems": 30
+          },
+          "about": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "in": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "minItems": 1,
+            "maxItems": 8
+          },
+          "max": {
+            "type": "integer",
+            "minimum": 500,
+            "maximum": 40000
+          }
+        },
+        "required": ["dir", "want"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "maxItems": 64
+          }
+        },
+        "required": ["text"],
+        "additionalProperties": false
+      },
+      "timeoutMs": 25000
+    },
+    {
+      "name": "impact",
+      "description": "What a change can break: importers and the tests to run, for given files or for your branch against base (default origin/main).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dir": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "minItems": 1,
+            "maxItems": 50
+          },
+          "base": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "max": {
+            "type": "integer",
+            "minimum": 500,
+            "maximum": 40000
+          }
+        },
+        "required": ["dir"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "maxItems": 64
+          }
+        },
+        "required": ["text"],
+        "additionalProperties": false
+      },
+      "timeoutMs": 25000
+    }
+  ]
+}

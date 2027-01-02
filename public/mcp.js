@@ -35,7 +35,7 @@ function remoteStatus(remote){
     (clients.length?`<div class="table-wrap"><table><thead><tr><th>Client-reported name</th><th>Version</th><th>Last initialized</th></tr></thead><tbody>${clients.map(client=>`<tr><td>${esc(client.name)}</td><td>${esc(client.version||'Unknown')}</td><td>${esc(time(client.lastInitializedAt))}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">No client initialization has been recorded since this manager started.</p>')+
     '<p class="small muted">These labels are supplied by clients. They identify protocol observations, not a verified OAuth account or a persistent connection. Confirm sign-in in each client.</p>';
 }
-const toolSources={'desktop-commander':'Desktop Commander',mterm:'MTerm'};
+const toolSources={'desktop-commander':'Desktop Commander',mterm:'MTerm',packs:'MTerm packs'};
 // What the tool says about itself, and whether this manager's read-only switch lets it run. The two can differ.
 function readOnlyLabel(item){
   if(item.readOnly===true)return item.allowedWhenReadOnly===false?'Yes, but off in read-only mode':'Yes';

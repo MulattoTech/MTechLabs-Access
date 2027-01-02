@@ -462,6 +462,27 @@ its short text is reviewed. `node measure-tool-texts.mjs LIST.json` compares a s
 Undo: remove the key and restart the gateways. A manager from before this option refuses a
 configuration that has the key, so remove it before going back to an older copy.
 
+## Read-only tool packs
+
+Off unless `manager.json` has this, with every folder and repository named. Restart the manager to apply.
+
+```json
+"packs": { "enabled": true, "roots": ["C:\\code\\project"], "repos": ["owner/name", "owner/*"] }
+```
+
+- Listed tools: `code_read` (needs `roots`), `github_read` (needs `repos`) and `mterm_find_tool`, which takes
+  a job in words and runs the rest: `code_impact`, `pr_review`, `ci_failures`.
+- A connecting client gets a note naming them (MCP `instructions`).
+- All of them only read, so the read-only policy allows them. Pause still blocks them.
+- `code_read` opens only a git checkout that lies inside `roots`, and in it only files git lists: nothing
+  ignored (`.env`, keys), nothing under `.git`, nothing a link or junction leads outside.
+- The GitHub tools use the `gh` sign-in of the PC's user and are reachable over the web address. They accept
+  only `repos`. A pull request's linked issues can be in another repository and are still shown.
+- The limits cover the packs only. Desktop Commander's own tools reach what they reached before.
+- Each call runs one short-lived Node worker from `lib/packs`, copied from MTerm-CLI 5f1998d.
+
+A manager without this change rejects a configuration that has `packs`: update the code before adding the setting.
+
 ## Engineering tool descriptions
 
 The 28 MTerm engineering tools use static plain-text sections for purpose, inputs,

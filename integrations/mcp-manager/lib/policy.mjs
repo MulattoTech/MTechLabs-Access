@@ -30,6 +30,8 @@ export const READ_ONLY_TOOLS = new Set([
   'mterm_repo_inspect', 'mterm_code_diagnostics', 'mterm_code_review_diff',
   'mterm_code_symbols', 'mterm_code_references',
   'mterm_job_status', 'mterm_job_logs',
+  // The packs, off unless configured. All of them only read.
+  'code_read', 'code_impact', 'github_read', 'pr_review', 'ci_failures', 'mterm_find_tool',
 ]);
 export const RESOURCE_GATED_TOOLS = new Set(['start_process', 'start_search', 'interact_with_process', 'write_pdf',
   'mterm_code_diagnostics', 'mterm_test_run', 'mterm_git_worktree_create',

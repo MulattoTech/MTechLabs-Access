@@ -1,6 +1,7 @@
 // The gateway's tools as the admin page shows them: names and one line each, never schemas or arguments.
 import { isEngineeringTool } from './engineering-tools.mjs';
 import { READ_ONLY_TOOLS } from './policy.mjs';
+import { isPackTool } from './packs.mjs';
 
 export const MAX_LISTED_TOOLS = 200;
 const MAX_DESCRIPTION = 120;
@@ -24,7 +25,7 @@ export function summarizeTools(tools, readAt = new Date().toISOString()) {
     tools: named.slice(0, MAX_LISTED_TOOLS).map(tool => ({
       name: tool.name,
       description: shortDescription(tool.description),
-      source: isEngineeringTool(tool.name) ? 'mterm' : 'desktop-commander',
+      source: isPackTool(tool.name) ? 'packs' : isEngineeringTool(tool.name) ? 'mterm' : 'desktop-commander',
       // What the tool says about itself, and what this manager's read-only switch lets through. They can differ.
       readOnly: typeof tool.annotations?.readOnlyHint === 'boolean' ? tool.annotations.readOnlyHint : null,
       allowedWhenReadOnly: READ_ONLY_TOOLS.has(tool.name),

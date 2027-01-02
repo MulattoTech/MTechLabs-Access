@@ -36,10 +36,11 @@ async function testFetch(input, init = {}) {
   });
 }
 
-async function remoteFixture(t, { noResources = false, slowInitialize = false, ...remoteOptions } = {}) {
+async function remoteFixture(t, { noResources = false, slowInitialize = false, packs, ...remoteOptions } = {}) {
   const base = await fixture(t, { cleanup: false });
   const fixtureName = noResources ? 'protocol-no-resources.mjs' : slowInitialize ? 'protocol-slow-initialize.mjs' : 'protocol-server.mjs';
   base.config.serverPath = fileURLToPath(new URL('./fixtures/' + fixtureName, import.meta.url));
+  if (packs) base.config.packs = packs;
   const configPath = path.join(base.directory, 'manager.json');
   await fs.writeFile(configPath, JSON.stringify(base.config));
   const server = await createAdminServer(base.config, { configPath, remoteOptions });
@@ -277,4 +278,13 @@ test('status counts a client\'s calls and list reads as they happen, not the das
   assert.deepEqual((await usage()).tools.map(item => [item.name, item.calls]), [['read_file', 1]]);
   await client.callTool({ name: 'read_file', arguments: {} });
   assert.equal((await usage()).tools[0].calls, 2);
+});
+
+test('a web client gets the pack note on connect only when the packs are on', async t => {
+  const off = await remoteFixture(t);
+  assert.equal((await off.client()).getInstructions(), undefined);
+  const on = await remoteFixture(t, { packs: { enabled: true, roots: [], repos: ['owner/name'] } });
+  const client = await on.client();
+  assert.match(client.getInstructions(), /^Read GitHub issues, PRs/);
+  assert.ok((await client.listTools()).tools.some(tool => tool.name === 'github_read'));
 });

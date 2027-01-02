@@ -5,7 +5,7 @@ const REQUIRED_PATHS = [
   'nodePath', 'serverPath', 'serverPackageJsonPath', 'stateDirectory',
   'policyPath', 'tokenPath', 'inventoryPath',
 ];
-const ALLOWED_KEYS = new Set(['schemaVersion', ...REQUIRED_PATHS, 'minimumFreeMemoryMiB', 'minimumFreeDiskMiB', 'instance', 'shortToolTexts']);
+const ALLOWED_KEYS = new Set(['schemaVersion', ...REQUIRED_PATHS, 'minimumFreeMemoryMiB', 'minimumFreeDiskMiB', 'instance', 'shortToolTexts', 'packs']);
 
 export function normalizePortNumber(value, fallback = 19740) {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1024 || value > 65535) return fallback;
@@ -86,8 +86,22 @@ export function validateConfig(input) {
     throw new Error('overlapping_config_paths');
   }
   if (Object.hasOwn(input, 'shortToolTexts') && typeof input.shortToolTexts !== 'boolean') throw new Error('invalid_config');
+  if (Object.hasOwn(input, 'packs')) validatePacks(input.packs);
   const instance = managerInstance(input);
   return Object.freeze({ ...input, minimumFreeMemoryMiB, minimumFreeDiskMiB, ...(instance ? { instance } : {}) });
+}
+
+/** The pack setting names every folder and repository the packs may read; nothing is implied. */
+function validatePacks(value) {
+  const bad = () => { throw new Error('invalid_config'); };
+  if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.enabled !== 'boolean' ||
+      Object.keys(value).some(key => !['enabled', 'roots', 'repos'].includes(key))) bad();
+  const list = (items, max, ok) => {
+    if (items !== undefined && (!Array.isArray(items) || items.length > max || !items.every(item => typeof item === 'string' && ok(item)))) bad();
+  };
+  // A whole drive is not a folder to hand to the web.
+  list(value.roots, 16, item => path.isAbsolute(item) && !item.includes('\0') && path.resolve(item) !== path.parse(path.resolve(item)).root);
+  list(value.repos, 64, item => /^[a-zA-Z0-9_.-]{1,100}\/([a-zA-Z0-9_.-]{1,100}|\*)$/.test(item) && !/\/\.\.?$/.test(item));
 }
 
 export function isNonEmptyString(value, maxLen = 1024) {

@@ -1,0 +1,58 @@
+{
+  "id": "github",
+  "version": "0.2.0",
+  "tools": [
+    {
+      "name": "read",
+      "description": "Read GitHub issues and PRs by number, several in one call. Issue: text, linked PRs, newest comments. PR: checks with failed job ids, queue place, newest review verdict and whether it covers the head, open threads. Without numbers: main, queue, open PRs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "numbers": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000000
+            },
+            "minItems": 1,
+            "maxItems": 20
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "max": {
+            "type": "integer",
+            "minimum": 500,
+            "maximum": 40000
+          }
+        },
+        "required": ["repo"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "maxItems": 64
+          }
+        },
+        "required": ["text"],
+        "additionalProperties": false
+      },
+      "timeoutMs": 25000
+    }
+  ]
+}
