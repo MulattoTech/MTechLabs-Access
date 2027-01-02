@@ -232,7 +232,7 @@ test('Gemini Web connection card documents the exact OAuth and historical verifi
   assert.equal((html.match(/class="mcp-client-card"/g)||[]).length,4);
   assert.match(html,/https:\/\/mcp\.m-techlabs\.com\/mcp/);
   assert.match(html,/https:\/\/gemini\.google\.com\/customize\/connectors/);
-  assert.match(html,/plugins_6aed1a85300481919559498b458ed278/);
+  assert.match(html,/plugin_asdk_app_6af0c8a4c2b08191bf5c00d3b4f18dbb/);
   const gemini=html.match(/<article class="mcp-client-card"[^>]*>[\s\S]*?<\/article>/g)?.find(card=>card.includes('<h3>Gemini Web</h3>'));
   assert.ok(gemini,'Gemini Web must have its own connection card');
   for(const item of [/November 19, 2026/,/32 read-only tools/,/Get File Information/,/PKCE/,/automatic registration/i,/manual public-client/i,/no client secret/i,/Cloudflare Access/,/Current connection: unknown/i]){
@@ -322,7 +322,7 @@ test('owner-only Gemini diagnostic panel distinguishes the verified file test an
 test('connect instructions link the private ChatGPT connector without claiming individual OAuth status',async()=>{
   const html=await readFile(new URL('../public/mcp.html',import.meta.url),'utf8');
   assert.match(html,/https:\/\/mcp\.m-techlabs\.com\/mcp/);assert.match(html,/dynamic client registration \(DCR\)/);
-  assert.match(html,/href="https:\/\/chatgpt\.com\/plugins\/plugins_6aed1a85300481919559498b458ed278" target="_blank" rel="noopener noreferrer"/);
+  assert.match(html,/href="https:\/\/chatgpt\.com\/plugins\/plugin_asdk_app_6af0c8a4c2b08191bf5c00d3b4f18dbb" target="_blank" rel="noopener noreferrer"/);
   assert.match(html,/href="https:\/\/claude\.ai" target="_blank" rel="noopener noreferrer"/);assert.match(html,/OAuth with automatic client registration/);
   assert.match(html,/This page does not track individual client OAuth sign-in/);assert.equal(html.includes('Manual sign-in pending'),false);
   assert.match(html,/does not replace or modify your hosted Remote Desktop Commander connection/);
