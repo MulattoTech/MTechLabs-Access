@@ -1,4 +1,4 @@
-# MTerm-CLI Desktop Bridge — owner runbook
+# MTerm-CLI — owner runbook
 
 ## Source candidate and deployed runtime
 
@@ -52,7 +52,7 @@ Remote endpoint: `https://mcp.m-techlabs.com/mcp`
   select sign-in/OAuth and **Register automatically**, then authorize using the
   owner Google account. Enable the connector for the conversation.
 - Gemini Web: open [Gemini connectors](https://gemini.google.com/customize/connectors),
-  add a custom MCP connector called **MTerm CLI Desktop Bridge**, and use the endpoint above.
+  add a custom MCP connector called **MTerm-CLI**, and use the endpoint above.
   Prefer automatic OAuth client registration. If manual setup is necessary, use the
   Gemini-specific, already registered **public OAuth client with PKCE and no client secret**
   and its exact approved redirect, rather than a generic client ID or a new wildcard.

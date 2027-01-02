@@ -87,6 +87,7 @@ test('real SDK HTTP initialize/list/call forwards actual tools, resources, promp
   const f = await remoteFixture(t);
   assert.equal((await f.getStatus()).remoteMcp.sdkLoaded, false);
   const client = await f.client();
+  assert.equal(client.getServerVersion().name, 'MTerm-CLI');
   const capabilities = client.getServerCapabilities();
   assert.deepEqual(capabilities, { tools: {}, resources: {}, prompts: {} });
   const tools = await client.listTools();

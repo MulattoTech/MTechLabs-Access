@@ -20,3 +20,10 @@ test('Code Watch interface and application metadata remain guild-neutral', () =>
   assert.match(read('public/admin.js'), /GUILD ACCESS/);
   assert.match(HUB_CARDS.find(card=>card.id==='tacticus-code-watch').description, /personal redemptions/);
 });
+
+test('the gateway is called MTerm-CLI, and dated test records keep the name they were made with', () => {
+  assert.equal(HUB_CARDS.find(card=>card.id==='desktop-mcp').name, 'MTerm-CLI');
+  const page = read('public/mcp.html');
+  assert.match(page, /custom MCP connector named <strong>MTerm-CLI<\/strong>/);
+  assert.match(page, /<dd>Gemini Web · MTerm CLI Desktop Bridge<\/dd>/);
+});

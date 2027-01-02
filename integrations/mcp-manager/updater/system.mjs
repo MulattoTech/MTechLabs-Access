@@ -122,27 +122,27 @@ export function operations({ mcp, port, rdc, cloudflare, files, pending, home, g
     async point(copy) { copyAt(copy.entry); writeJson(configPath, retarget(readJson(configPath), copy)); },
     async restart() {
       const before = await listProcesses(), managers = managerIn(before, mcp);
-      if (managers.length > 1) throw new Error('More than one MRDC manager is running.');
+      if (managers.length > 1) throw new Error('More than one MTerm-CLI manager is running.');
       for (const manager of managers) {
         const sessions = before.filter(item => item.parent === manager.pid && mentions(item, 'gateway.mjs'));
         process.kill(manager.pid);
         await until(() => ![manager, ...sessions].some(item => alive(item.pid)), 20000);
       }
       await runPwsh(['-File', path.join(runtime, 'manage.ps1'), '-Action', 'Start'])
-        .catch(() => { throw new Error('The MRDC manager did not start.'); });
+        .catch(() => { throw new Error('The MTerm-CLI manager did not start.'); });
     },
     async verify(copy, expectedTools) {
-      if (!await until(async () => await answerOf(`http://127.0.0.1:${port}/v1/status`) === 401, 20000)) throw new Error('The MRDC manager does not answer.');
+      if (!await until(async () => await answerOf(`http://127.0.0.1:${port}/v1/status`) === 401, 20000)) throw new Error('The MTerm-CLI manager does not answer.');
       // The same function that fills the dashboard on Cloudflare, so this is the version it will show.
       const [{ collectStatus }, { loadConfig }] = await Promise.all(['status.mjs', 'config.mjs'].map(name => import(pathToFileURL(path.join(runtime, 'lib', name)))));
       const shown = (await collectStatus(await loadConfig(configPath))).runtime;
-      if (!shown.installed || shown.packageVersion !== copy.version) throw new Error(`MRDC reports ${shown.packageVersion ?? 'no version'}.`);
+      if (!shown.installed || shown.packageVersion !== copy.version) throw new Error(`MTerm-CLI reports ${shown.packageVersion ?? 'no version'}.`);
       const gateway = openGateway({ nodePath: readJson(configPath).nodePath, gatewayPath: path.join(runtime, 'gateway.mjs'), configPath, client: 'updater-check',
         env: home ? { ...process.env, USERPROFILE: home, HOME: home } : process.env });
       try {
         const names = (await gateway.start()).tools.map(tool => tool.name).sort();
-        if (expectedTools && names.join() !== [...expectedTools].sort().join()) throw new Error('MRDC shows other tools than the tested copy.');
-        if ((await gateway.call('get_file_info', { path: copy.packageJson })).failed) throw new Error('MRDC could not read a file.');
+        if (expectedTools && names.join() !== [...expectedTools].sort().join()) throw new Error('MTerm-CLI shows other tools than the tested copy.');
+        if ((await gateway.call('get_file_info', { path: copy.packageJson })).failed) throw new Error('MTerm-CLI could not read a file.');
       } finally { await gateway.close(); }
     },
     cloudflareAnswers: waitMs => cloudflare ? until(cloudflareAnswers, waitMs ?? 0, 3000) : null,
@@ -177,7 +177,7 @@ export function operations({ mcp, port, rdc, cloudflare, files, pending, home, g
   };
 }
 
-/** Starts a hidden process that belongs to nobody: not to this window, and not to the MRDC session it is about to restart. */
+/** Starts a hidden process that belongs to nobody: not to this window, and not to the MTerm-CLI session it is about to restart. */
 export async function startDetached(nodePath, args) {
   const line = [nodePath, ...args].map(part => { if (/["\r\n]/.test(part)) throw new Error('Unusable path.'); return `"${part}"`; }).join(' ');
   const script = `$s = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
