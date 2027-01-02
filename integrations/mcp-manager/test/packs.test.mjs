@@ -261,3 +261,42 @@ test('linked issues and pull requests are shown only from the repository asked a
   const node = (number, nameWithOwner) => ({ number, repository: { nameWithOwner } });
   assert.deepEqual(sameRepository([node(1, 'Owner/Name'), node(2, 'owner/other'), { number: 3 }], 'owner/name').map(n => n.number), [1]);
 });
+
+test('a submodule, an external diff and a program committed to the checkout start nothing', async t => {
+  const { allowed, work, base } = await checkouts(t);
+  const inner = await trap(base, 'submodule'), external = await trap(base, 'external');
+  const run = (dir, ...args) => exec('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+    '-c', 'protocol.file.allow=always', ...args]);
+  const source = path.join(base, 'source');
+  await exec('git', ['init', '-q', source]);
+  await fs.writeFile(path.join(source, 'part.py'), 'x = 1\n');
+  await run(source, 'add', '.');
+  await run(source, 'commit', '-qm', 'one');
+  await run(work, 'submodule', '--quiet', 'add', source.replaceAll('\\', '/'), 'sub');
+  // The checkout's own file asks git to look inside the submodule again.
+  await run(work, 'config', '-f', '.gitmodules', 'submodule.sub.ignore', 'none');
+  await run(work, 'add', 'core.py', '.gitignore', '.gitmodules');
+  await run(work, 'commit', '-qm', 'two');
+  const sub = path.join(work, 'sub');
+  await run(sub, 'config', 'filter.y.clean', inner.command);
+  await fs.writeFile(path.resolve(sub, (await run(sub, 'rev-parse', '--git-path', 'info/attributes')).stdout.trim()), '*.py filter=y\n');
+  await fs.utimes(path.join(sub, 'part.py'), new Date(), new Date(Date.now() + 5000));
+  await run(work, 'config', 'diff.external', external.command);
+  await run(work, 'config', 'diff.z.textconv', external.command);
+  await fs.writeFile(path.join(work, '.git', 'info', 'attributes'), '*.py diff=z\n');
+  await fs.appendFile(path.join(work, 'core.py'), '# changed\n');
+  // On Windows a bare "git" is looked up in the working folder first; this stand-in would fail the call.
+  if (process.platform === 'win32') {
+    await fs.copyFile(path.join(process.env.SystemRoot, 'System32', 'whoami.exe'), path.join(work, 'git.exe'));
+    const kept = process.env.NoDefaultCurrentDirectoryInExePath;
+    delete process.env.NoDefaultCurrentDirectoryInExePath;
+    t.after(() => { if (kept !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = kept; });
+  }
+  const config = settings([allowed]);
+  const impact = await executePackTool(config, 'mterm_find_tool', { tool: 'code_impact', args: { dir: work, base: 'HEAD' } });
+  const read = await executePackTool(config, 'code_read', { dir: work, want: ['total'] });
+  assert.equal(await exists(inner.mark), false, 'submodule filter ran');
+  assert.equal(await exists(external.mark), false, 'external diff or textconv ran');
+  assert.ok(!impact.isError, textOf(impact));
+  assert.ok(!read.isError, textOf(read));
+});

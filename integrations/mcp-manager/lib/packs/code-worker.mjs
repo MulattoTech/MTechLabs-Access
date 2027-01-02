@@ -469,7 +469,7 @@ async function impact(a) {
     if (!/^[\w./@{}~^-]{1,200}$/.test(base) || base.startsWith('-'))
       throw new PackError('base must be a branch or commit.');
     const merge = (await git(top, ['merge-base', base, 'HEAD'])).trim();
-    changed = (await git(top, ['diff', '--name-only', merge])).split('\n').filter(Boolean);
+    changed = (await git(top, ['diff', '--name-only', '--ignore-submodules=all', '--no-ext-diff', '--no-textconv', merge])).split('\n').filter(Boolean);
   }
   const code = changed.map((f) => inside(top, f).rel).filter((f) => languageOf(f));
   if (!code.length) return `No Python or TypeScript file among ${changed.length} changed file(s).`;
