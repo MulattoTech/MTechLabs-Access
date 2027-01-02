@@ -11,7 +11,7 @@ function normalizeBoundedInt(value, fallback, min, max) {
 }
 
 /** Launches one executable with an argument vector (never a shell command). */
-export function runCommand(executable, args, { cwd, stdin, signal, timeoutMs = DEFAULT_TIMEOUT_MS, maxOutput = DEFAULT_MAX_OUTPUT, trimOutput = false } = {}) {
+export function runCommand(executable, args, { cwd, stdin, signal, timeoutMs = DEFAULT_TIMEOUT_MS, maxOutput = DEFAULT_MAX_OUTPUT, trimOutput = false, env = process.env } = {}) {
   return new Promise(resolve => {
     if (typeof executable !== 'string' || !executable.trim() || !Array.isArray(args)) {
       resolve({ ok: false, code: null, output: '', truncated: false, timedOut: false, aborted: false, error: 'invalid_command_spec' });
@@ -23,7 +23,7 @@ export function runCommand(executable, args, { cwd, stdin, signal, timeoutMs = D
     try {
       processHandle = spawn(executable, args, {
         cwd, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-        env: process.env,
+        env,
       });
     } catch {
       resolve({ ok: false, code: null, output: '', truncated: false, timedOut: false, aborted: false, error: 'process_launch_failed' });
