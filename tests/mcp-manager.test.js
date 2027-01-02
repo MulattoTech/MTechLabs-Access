@@ -116,7 +116,7 @@ test('redirects, non-JSON, oversized responses and failures remain offline witho
   const calls=mockNetwork(t,()=>reply());
   const replies=[()=>new Response('SECRET',{status:302,headers:{Location:'https://evil.invalid'}}),()=>new Response('SECRET',{status:503}),
     ()=>new Response('SECRET',{headers:{'Content-Type':'text/html'}}),()=>new Response('{bad SECRET',{headers:{'Content-Type':'application/json'}}),
-    ()=>new Response(JSON.stringify({...sample(),extra:'x'.repeat(65536)}),{headers:{'Content-Type':'application/json'}}),
+    ()=>new Response(JSON.stringify({...sample(),extra:'x'.repeat(262144)}),{headers:{'Content-Type':'application/json'}}),
     ()=>Response.json({schemaVersion:2,token:SERVICE_TOKEN}),()=>{throw Error('SECRET network error');}];
   for(const next of replies){reply=next;const data=await (await get(env)).json();assert.equal(data.configured,true);assert.equal(data.connected,false);assert.equal(data.status,null);assert.equal(JSON.stringify(data).includes('SECRET'),false);}
   assert.equal(calls.length,replies.length);
@@ -409,4 +409,36 @@ test('job submission is owner-scoped, strictly typed, verified and never accepts
   assert.equal(JSON.stringify(response).includes('SECRET'),false);
   const events=await rows(env.DB,"SELECT * FROM audit WHERE target='mcp-manager' ORDER BY id");
   assert.deepEqual(events.map(x=>x.outcome),['requested','allowed']);assert.equal(JSON.stringify(events).includes('MyRepo'),false);
+});
+
+test('the tool list reaches the page with only its public fields',()=>{
+  const raw=sample();
+  raw.remoteMcp={transport:'streamable-http',endpoint:'/mcp',state:'idle',toolList:{readAt:'2027-01-01T20:00:00Z',total:3,extra:'SECRET',tools:[
+    {name:'read_file',description:'Read a file.',source:'desktop-commander',readOnly:true,allowedWhenReadOnly:true,inputSchema:{secret:'SECRET'}},
+    {name:'bad name',description:'dropped'},
+    {name:'pack_tool',description:'x'.repeat(500),source:'NOT A SOURCE',readOnly:'yes'},
+  ]}};
+  const list=projectManagerStatus(raw).remoteMcp.toolList;
+  assert.equal(list.total,3);
+  assert.deepEqual(list.tools.map(tool=>tool.name),['read_file','pack_tool']);
+  assert.equal(list.tools[1].description.length,120);
+  assert.equal(list.tools[1].source,'unknown');
+  assert.equal(list.tools[1].readOnly,null);
+  assert.doesNotMatch(JSON.stringify(list),/SECRET/);
+  assert.equal(projectManagerStatus(sample()).remoteMcp,null);
+  raw.remoteMcp.toolList=null;
+  assert.equal(projectManagerStatus(raw).remoteMcp.toolList,null);
+});
+
+test('use counts reach the page with only their public fields',()=>{
+  const raw=sample();
+  raw.coordinator={available:true,scope:'shared-state-directory',usage:{since:'2027-01-01T20:00:00Z',secret:'SECRET',
+    tools:[{name:'read_file',calls:7,lastUsedAt:'2027-01-01T21:00:00Z',args:'SECRET'},{name:'bad name',calls:1}],
+    listReads:[{client:'remote-web',count:3,lastReadAt:'2027-01-01T21:00:00Z',token:'SECRET'}]}};
+  const usage=projectManagerStatus(raw).coordinator.usage;
+  assert.deepEqual(usage.tools.map(item=>[item.name,item.calls]),[['read_file',7]]);
+  assert.deepEqual(usage.listReads.map(item=>[item.client,item.count]),[['remote-web',3]]);
+  assert.doesNotMatch(JSON.stringify(usage),/SECRET/);
+  raw.coordinator.available=false;
+  assert.equal(projectManagerStatus(raw).coordinator.usage,undefined);
 });
